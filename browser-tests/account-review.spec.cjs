@@ -1,0 +1,54 @@
+const {test,expect}=require('./fixture.cjs');
+test('focused bill review, spreadsheet paste, undo and draft recovery',async({page})=>{
+ const session=await (await page.request.get('/api/session')).json();
+ const login=await page.request.post(session.setup?'/api/setup':'/api/login',{data:{login:'browser-qa',password:'local-browser-fixture',name:'Test accounts'}});
+ expect(login.ok()).toBe(true);
+ const url='/api/supervisor-expenses';
+ const {id}=await (await page.request.post(url,{data:{new_supervisor:{name:'Ledger sample',pc_name:'PC West',ulb:'North'},
+ period_start:'2026-12-11',period_end:'2026-12-20',lines:[{date:'2026-12-15',amounts:{Xerox:'30'}}]}})).json();
+ const sheet=async()=>await (await page.request.get(url+'/'+id)).json();
+ const {supervisor}=await sheet();
+ await page.goto('/#Expenses');
+ const img=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
+ const upload=await page.request.post(url+'/bills',{multipart:{supervisor:String(supervisor),file:{name:'receipt.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')}}});
+ expect(upload.ok()).toBe(true);
+ const other=await page.request.post(url+'/bills',{multipart:{supervisor:String(supervisor),file:{name:'another.png',mimeType:'image/png',buffer:Buffer.concat([Buffer.from(img,'base64'),Buffer.from('test')])}}});
+ expect(other.ok()).toBe(true);
+ await page.getByRole('button',{name:/^Bill photos/}).first().click();
+ await page.getByLabel('Supervisor',{exact:true}).first().selectOption({label:'Ledger sample'});
+ await page.getByText('Fill blank categories',{exact:true}).click();
+ await page.getByLabel('Category for blank receipts').selectOption('Xerox');
+ await page.getByRole('button',{name:'Fill blanks'}).click();
+ await expect(page.locator('.billcard').first().locator('select').first()).toHaveValue('Xerox');
+ await page.getByRole('button',{name:'Review one by one'}).click();
+ const card=page.locator('.verify-focus .billcard').first();
+ await card.locator('input[type=date]').fill('2026-12-15');
+ await expect(card.locator('select').first()).toHaveValue('Xerox');
+ await card.getByPlaceholder('0',{exact:true}).fill('50');
+ await expect(card.getByRole('button',{name:'Save & next'})).toBeEnabled();
+ await card.getByPlaceholder('0',{exact:true}).press('Control+Enter');
+ await expect.poll(async()=>Number((await sheet()).total)).toBe(80);
+ await expect(page.getByText(/Recognition results/)).toBeVisible();
+ await page.getByRole('button',{name:'Supervisor expenses',exact:true}).click();
+ async function open(){
+  await page.getByRole('button',{name:'All dates',exact:true}).click();
+  await page.getByRole('row').filter({hasText:'Ledger sample'}).getByRole('button',{name:'Open sheet'}).click();
+ }
+ await open();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('button',{name:'Full sheet',exact:true}).click();
+ const first=dialog.getByLabel('Lunch amount, line 1',{exact:true});
+ await first.evaluate(el=>{const d=new DataTransfer();d.setData('text/plain','25\n30');el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))});
+ await expect(first).toHaveValue('25');
+ await dialog.getByRole('button',{name:'Undo paste'}).click();
+ await expect(first).toHaveValue('');
+ await first.fill('60');
+ await expect(dialog.getByText(/Draft kept/)).toBeVisible();
+ await page.reload();await open();
+ await dialog.getByRole('button',{name:'Restore edits'}).click();
+ await dialog.getByRole('button',{name:'Full sheet',exact:true}).click();
+ await expect(first).toHaveValue('60');
+ await dialog.getByRole('button',{name:'Undo unsaved edits'}).click();
+ await expect(first).toHaveValue('');
+ expect(Number((await sheet()).total)).toBe(80);
+});

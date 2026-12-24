@@ -1,0 +1,36 @@
+.venv/
+node_modules/
+__pycache__/
+*.py[cod]
+data/
+outputs/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+secrets/
+.uv-cache/
+.publish-checkout/
+wage-test-samples/
+screenshots-accountant-review/
+
+# Keep local snapshots and documents private.
+data-snapshot/
+*.bundle
+backups/
+.venv-ocr/
+test-results/
+playwright-report/
+.pytest_cache/
+.coverage
+.coverage.*
+.scannerwork/
+
+# Local data backups and SQLite side files
+data-before-restore-*/
+*.sqlite3-shm
+*.sqlite3-wal
