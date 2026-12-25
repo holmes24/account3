@@ -5,7 +5,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 import supervisor_expenses as se
 from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
@@ -42,6 +42,24 @@ def rupees(n):
     return fmt(Decimal(n) / 100)
 
 
+def _payment_codes(image):
+    """Try again on a poor photo: dark, faded, shadowed or blurred. A QR checks itself, so a retry cannot misread it."""
+    import zxingcpp
+    gray = ImageOps.grayscale(image)
+    for scale in (1, 2, .5):
+        g = gray.resize((max(1, int(gray.width * scale)), max(1, int(gray.height * scale))), Image.LANCZOS)
+        shade = g.filter(ImageFilter.GaussianBlur(max(8, g.width // 25)))
+        flat = ImageOps.autocontrast(ImageChops.subtract(g, shade, 1, 128), cutoff=2)
+        for im in (ImageOps.autocontrast(g, cutoff=2), flat, flat.filter(ImageFilter.MedianFilter(5)),
+                   g.filter(ImageFilter.UnsharpMask(4, 250, 0)),
+                   g.filter(ImageFilter.GaussianBlur(2)).filter(ImageFilter.UnsharpMask(6, 300, 0))):
+            found = [c for c in zxingcpp.read_barcodes(im, formats=zxingcpp.BarcodeFormat.QRCode)
+                     if c.text.lower().startswith('upi://pay?')]
+            if found:
+                return found
+    return []
+
+
 def read_image(raw):
     import zxingcpp
     require(0 < len(raw) <= MAX_BYTES, "Upload a QR image up to 6 MB.")
@@ -55,6 +73,7 @@ def read_image(raw):
     out = io.BytesIO()
     image.save(out, 'PNG')
     codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+    codes = codes or _payment_codes(image)
     require(len(codes) <= 1, "Upload one merchant QR per image.")
     fields = {}
     if codes and codes[0].text.lower().startswith('upi://pay?'):

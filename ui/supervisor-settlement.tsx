@@ -1,8 +1,9 @@
 import {AccountLink} from './account-link';
+import {eventText,plainDetail} from './plain';
 import React,{useState} from 'react';
 import {Plus,X} from 'lucide-react';
 import {api,Modal} from './lib';
-import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,ddmmyyyy} from './workbench';
+import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,ddmmyyyy,stamp} from './workbench';
 
 /* The settlement at the foot of a supervisor's sheet, worked out the way the accountant writes it on paper:
    Total expense, less deductions, less advance, less company QR payment = payable, "say Rs." in whole rupees. */
@@ -18,7 +19,7 @@ export function AdvanceForm({supervisor,name,close,saved,kind='Advance',existing
  const [p,P]=useState(()=>existing?{date:existing.date,amount:existing.amount,mode:existing.mode||'Cash',paid_from:existing.paid_from||'',reference:existing.reference||'',note:existing.note||'',kind:existing.kind,reason:''}:{date:today(),amount:'',mode:'Bank transfer',paid_from:'',reference:'',note:'',kind});
  const [err,E]=useState('');
  const now=p.kind==='Paid before bill',qrAdv=p.kind==='Advance for QR payments';
- return <Modal title={now?`Pay ${name} now, settle when the bill comes`:`Advance given to ${name}`} sub={now?'Use this when you pay an expense straight away (hotel, travel, an urgent purchase) before the sheet or bill arrives. When the sheet comes, take it off there, like an advance.':'Enter it once here. Adjust it later on the expense sheet it is spent against; what is not adjusted stays outstanding.'} onClose={close}>
+ return <Modal title={now?`Pay ${name} now, settle when the bill comes`:`Advance given to ${name}`} sub={now?'For something paid before the bill came. Take it off the sheet later.':'Take it off the expense sheet later.'} onClose={close}>
   <div className="pad"><div className="fields">
    <L label="What is this"><select value={p.kind} onChange={e=>P({...p,kind:e.target.value})}><option value="Advance">Advance for expenses (before the work)</option><option value="Advance for QR payments">Advance for daily QR payments</option><option value="Paid before bill">Expense paid now, bill or sheet later</option></select></L>
    <L label="Date paid"><input type="date" value={p.date} onChange={e=>P({...p,date:e.target.value})}/></L>
@@ -46,7 +47,7 @@ export function Statement({supervisor,close,open,wage,readOnly}:any){
     ['Claimed','total'],['Deductions','deductions'],['Company QR','company_paid'],['Advances applied','advance'],
     ['Held','held'],['Released','released'],['Old balance','old_balance']
    ].map(([label,k])=><div key={k}><small>{label}</small><b>{inr(d.breakdown[k])}</b></div>)}</div>
-   <p className="small muted">All expense sheets, including drafts. Only approved balances are due for payment.</p>
+   <p className="small muted">Totals of all expense sheets, drafts included and rejected sheets left out. Only approved balances are due for payment.</p>
    <div className="summary4">
     <div><small>Advance money with the supervisor</small><b>{inr(t.outstanding)}</b><small>given {inr(t.given)} · taken off sheets {inr(t.adjusted)} · returned {inr(t.returned)}</small></div>
     <div><small>Overdue (over 7 days, not settled)</small><b className={Number(t.overdue)>0?'warn':''}>{inr(t.overdue)}</b></div>
@@ -203,9 +204,9 @@ function AccountRecords({d,open,wage}:any){
    ...['paid','available'].map(k=>({key:k,label:k==='paid'?'Confirmed':'Unallocated',num:true,render:(r:any)=>r[k]==null?'Pending':inr(r[k])}))]],
   ['Wage submissions',d.wages,[
    {key:'period_start',label:'From',date:true},{key:'period_end',label:'To',date:true},{key:'ulb',label:'ULB'},
-   {key:'status',label:'Submission'},{key:'stage',label:'Wage sheet',render:(r:any)=>!r.comparison?'—':wage?<button className="textbtn" onClick={()=>wage(r.comparison)}>WC-{r.comparison} · {r.stage}</button>:r.stage}]],
+   {key:'status',label:'Submission'},{key:'stage',label:'Wage sheet',render:(r:any)=>!r.comparison?'—':wage?<button className="textbtn" onClick={()=>wage(r.comparison)}>WC-{String(r.comparison).padStart(5,'0')} · {r.stage}</button>:r.stage}]],
   ['Expense approvals and history',d.history,[
-   {key:'time',label:'When'},sheet,{key:'event',label:'Action'},{key:'actor',label:'By'},{key:'detail',label:'Details'}]]
+   {key:'time',label:'When',render:(r:any)=>stamp(r.time)},sheet,{key:'event',label:'Action',render:(r:any)=>eventText(r.event)},{key:'actor',label:'By'},{key:'detail',label:'Details',render:(r:any)=>plainDetail(r.detail)}]]
  ] as const;
  return <>{sections.map(([label,items,cols])=><details className="ledger-more" key={label}><summary>{label} ({items.length})</summary>
  <DataTable rows={items} cols={[...cols]} pageSize={25}/></details>)}</>

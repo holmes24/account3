@@ -9,6 +9,7 @@ from decimal import Decimal
 
 sandbox=tempfile.TemporaryDirectory(prefix="fieldledger-tests-")
 os.environ["FIELDLEDGER_DATA"]=sandbox.name
+os.environ["FIELDLEDGER_OCR_ENGINE"] = "tesseract"
 from fastapi.testclient import TestClient
 from server import app
 from database import connect, apply_rate, DATA

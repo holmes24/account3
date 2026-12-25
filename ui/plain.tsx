@@ -42,7 +42,7 @@ function cutShort(s:string):string{
 export function plainDetail(d:any):string{
  if(d===null||d===undefined||d==='')return '';
  let o=d;
- if(typeof d==='string'){const s=d.trim();if(!(s.startsWith('{')||s.startsWith('[')))return plainText(s);try{o=JSON.parse(s)}catch{return cutShort(s)}}
+ if(typeof d==='string'){const s=d.trim();if(!(s.startsWith('{')||s.startsWith('['))){const m=s.match(/^Line (\d+) · (.+) · (\d+(?:\.\d+)?)$/);return m?`${m[2]} ${inr(m[3])}, line ${m[1]}`:/^\d+\.\d\d$/.test(s)?inr(s):plainText(s)}try{o=JSON.parse(s)}catch{return cutShort(s)}}
  if(typeof o!=='object')return plainText(o);
  if(Array.isArray(o))return val(o);
  const parts:string[]=[];

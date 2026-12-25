@@ -14,7 +14,7 @@ export function WhatsAppInbox({close,changed}:any){
  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)void load()},8000);return()=>clearInterval(timer)},[]);
  const done=async(text:string)=>{M(text);await load();changed&&changed()};
  const missing=d?.people.filter((p:any)=>!p.whatsapp).length||0;
- return <Modal title="WhatsApp" sub="Supervisors send a photo to the company WhatsApp number. FieldLedger reads it and files it under their name. Supervisor links keep working beside this." onClose={close} wide>
+ return <Modal title="WhatsApp" sub="Photos supervisors send to the company number are read and filed under their name." onClose={close} wide>
   <div className="pad">
    <ErrorText e={err}/>
    {d&&<>

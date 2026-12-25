@@ -342,7 +342,7 @@ function Sheet({id,sub,arg,h}:any){
    <div className={simple&&x?'':'two gap'}>{simple&&x?null:x?<button className="btn main" onClick={()=>go(`/form/${id}/entry/new`)}><Plus size={20}/>{t('add_exp')}</button>:<button className="btn line" onClick={()=>addTeam()}><Plus size={20}/>{t('add_team')}</button>}
     <button className={'btn '+(x&&!simple?'line':'main')} disabled={empty||busy||(!x&&!f.data.teams.some((v:any)=>teamPlates(v)))} onClick={()=>{E('');Sure(true)}}>{t('check_send')}</button></div></>
   :f.can_change?<><Warn>{err}</Warn><button className="btn main" disabled={busy} onClick={async()=>{B(true);E('');try{await api(`forms/${id}/reopen`,{});await s.load()}catch(e){E(say(e))}finally{B(false)}}}>{t('change')}</button></>:<p className="hint center">{t('cant_change')}</p>;
- function addTeam(){const id=uid();s.change({data:{teams:[...s.current().data.teams,{id,names:[''],days:{},note:''}]}});setTimeout(()=>{const el=document.getElementById('n-'+id);el?.scrollIntoView({block:'center'});el?.focus()},60)}
+ function addTeam(){const id=uid();s.change({data:{teams:[...s.current().data.teams,{id,names:[''],days:{},note:''}]}});setTimeout(()=>{if(document.activeElement instanceof HTMLInputElement)return; /* Already typing: the cursor stays there. */ const el=document.getElementById('n-'+id);el?.scrollIntoView({block:'center'});el?.focus()},60)}
  return <Screen title={title} sub={under} right={f.editing?<Saved s={s.save}/>:<span className={'pill '+TONE[f.state.key]}>{t('s_'+f.state.key)}</span>} foot={foot}>
   {f.note&&<p className="callout"><b>{t('correct')}</b> {f.note}</p>}
   {f.editing&&filled>0&&<p className="callout filled"><b>{filled} {t(filled===1?'entry1':'entries')} {t('filled')}</b> {t('filled_help')}</p>}

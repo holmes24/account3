@@ -119,38 +119,30 @@ export function PaySupervisors({user,open}:any){
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.type==='checkbox'?(e.target.checked?'1':''):e.target.value});
  const c=(k:string)=>counts?.[k]||{count:0,amount:'0'};
  return <div className="wb-grid">
-  <Section title="Where the sheets are" sub="To pay one supervisor, open the sheet. To pay everyone together, use the two steps below.">
-   <div className="summary4">
-    <div><small>Waiting for Signatory approval</small><b>{c('Waiting for approval').count}</b></div>
-    <div><small>Approved, not paid</small><b>{c('Unpaid').count}</b><small>{inr(c('Unpaid').amount)} to pay</small></div>
-    <div><small>Part paid</small><b>{c('Part paid').count}</b><small>{inr(c('Part paid').amount)} still to pay</small></div>
-    <div><small>Fully paid</small><b>{c('Paid').count}</b><small>{inr(c('Paid').amount)}</small></div>
-   </div>
-   {c('Draft').count>0&&<p className="muted small" style={{margin:0}}>Drafts not yet sent: {c('Draft').count}.</p>}
-  </Section>
+  {counts&&<p className="listsum"><b>{inr(sum([String(c('Unpaid').amount),String(c('Part paid').amount)]))}</b> to pay on {c('Unpaid').count+c('Part paid').count} approved sheet{c('Unpaid').count+c('Part paid').count===1?'':'s'}. {c('Waiting for approval').count>0&&<>{c('Waiting for approval').count} more {c('Waiting for approval').count===1?'is':'are'} still being checked. </>}To pay only one supervisor, open the sheet.</p>}
   <div className="twosteps"><WeeklySheet/>
   <UploadPaid done={(t:string)=>{M(t);refresh()}}/></div>
-  <Section title="Paid supervisor expenses" sub="Every payment recorded against approved supervisor sheets."
+  <Section title="Paid supervisor expenses"
    actions={<><a className="soft small" href={'/api/supervisor-payments/xlsx?'+q}><Download size={14}/>Download Excel</a><Reload load={refresh}/></>}>
-   <div className="fields six">
+   <div className="filterbar">
     <L label="Paid between"><input type="date" value={f.start} onChange={set('start')}/></L>
     <L label="and"><input type="date" value={f.end} onChange={set('end')}/></L>
     <L label="Project Coordinator (PC)"><input list="fs-pay-pcs" value={f.pc} onChange={set('pc')} placeholder="All PCs — type a name"/></L>
     <L label="Search"><input value={f.search} onChange={set('search')} placeholder="Supervisor, account holder, UTR or ULB"/></L>
     <L label="How paid"><select value={f.mode} onChange={set('mode')}><option value="">All</option>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
-    <label className="row gap small" style={{alignSelf:'end',paddingBottom:8}}><input type="checkbox" checked={!!f.reversed} onChange={set('reversed')}/>Also show cancelled payments</label>
+    <label className="tick"><input type="checkbox" checked={!!f.reversed} onChange={set('reversed')}/>Show cancelled</label>
    </div>
    <datalist id="fs-pay-pcs">{[...new Set((data?.items||[]).map((x:any)=>x.pc_name).filter(Boolean))].map((x:any)=><option key={x} value={x}/>)}</datalist>
-   {data&&<div className="summary4"><div><small>Payments</small><b>{data.count}</b></div><div><small>Total paid</small><b>{inr(data.total)}</b></div></div>}
+   {data?.count>0&&<p className="listsum">{data.count} payment{data.count===1?'':'s'}, total <b>{inr(data.total)}</b></p>}
    <ErrorText e={err}/>{msg&&<Note>{msg}</Note>}
-   <DataTable rows={data?.items||[]} initialSort="paid_on" onRow={open?(r:any)=>open(r.sheet):undefined} empty="No supervisor expenses marked paid yet. Approve a sheet, pay it from the bank payment sheet, then upload the filled sheet above or mark it paid on the sheet." cols={[
+   <DataTable rows={data?.items||[]} initialSort="paid_on" onRow={open?(r:any)=>open(r.sheet):undefined} empty="No supervisor paid yet. Do steps 1 and 2 above, or open an approved sheet and mark it paid." cols={[
     {key:'paid_on',label:'Paid on',date:true},{key:'mode',label:'How paid',render:(r:any)=><>{r.mode||'Bank transfer'}{r.utr&&<small><b>{r.utr}</b></small>}</>},
-    {key:'supervisor_name',label:'Field supervisor',render:(r:any)=><><AccountLink id={r.supervisor} name={r.supervisor_name}/><small>{r.supervisor_code} · {r.ulb||'no ULB'}</small></>},
+    {key:'supervisor_name',label:'Supervisor',render:(r:any)=><><AccountLink id={r.supervisor} name={r.supervisor_name}/><small>{r.ulb||r.supervisor_code}</small></>},
     {key:'holder',label:'Paid to',render:(r:any)=><>{r.holder}{r.account_no&&<small className="block muted">····{String(r.account_no).slice(-4)} · {r.bank||r.ifsc}</small>}</>},
-    {key:'amount',label:'Amount',money:true},{key:'paid_from',label:'Paid from'},{key:'pc_name',label:'PC'},
-    {key:'period_start',label:'Expense period',render:(r:any)=>`${ddmmyyyy(r.period_start)} – ${ddmmyyyy(r.period_end)}`},
+    {key:'amount',label:'Amount',money:true},{key:'paid_from',label:'Paid from'},
+    {key:'period_start',label:'For',render:(r:any)=><><span className="nowrap">{ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</span>{r.pc_name&&<small className="block muted">PC {r.pc_name}</small>}</>},
     {key:'author_name',label:'Recorded by',render:(r:any)=><>{r.author_name}<small className="block muted">{stamp(r.created)}{r.source==='Sheet upload'?' · uploaded':''}</small></>},
-    {key:'reversed',label:'',render:(r:any)=>r.reversed?<span className="pill grey" title={r.reverse_reason}>Cancelled: {r.reverse_reason}</span>:<button className="textbtn small" onClick={async(e)=>{e.stopPropagation();try{if(await cancelPayment(r.id,r.supervisor_name,r.amount)){M(`Payment to ${r.supervisor_name} cancelled.`);refresh()}}catch(x:any){M(x.message)}}}><Undo2 size={12}/>Cancel payment</button>}]}/>
+    {key:'reversed',label:'',render:(r:any)=>r.reversed?<span className="pill grey" title={r.reverse_reason}>Cancelled: {r.reverse_reason}</span>:<button className="textbtn small" onClick={async(e)=>{e.stopPropagation();try{if(await cancelPayment(r.id,r.supervisor_name,r.amount)){M(`Payment to ${r.supervisor_name} cancelled.`);refresh()}}catch(x:any){M(x.message)}}}><Undo2 size={12}/>Cancel</button>}]}/>
   </Section></div>;
 }
 
@@ -169,7 +161,7 @@ function WeeklySheet(){
  const [err,E]=useState('');
  const ready=from&&to&&from<=to;
  const href=`/api/supervisor-payments/bank-sheet?start=${from}&end=${to}&rows=${which}&paid_from=${encodeURIComponent(paidFrom)}&remark=${encodeURIComponent(remark)}`;
- return <Section step={1} title="Weekly bank payment sheet" sub="Download one Excel with every approved sheet and bank account, and pay from it.">
+ return <Section step={1} title="Weekly bank payment sheet" sub="One Excel with every approved sheet. Pay from it.">
   <div className="fields six">
    <L label="Expense period from"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
    <L label="to"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
@@ -180,7 +172,7 @@ function WeeklySheet(){
   <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{e.preventDefault();if(!ready){E('Choose the from and to dates.');return}E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Supervisor-bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
   {ready&&<InDates from={from} to={to} loaded={!!all} rows={(all?.items||[]).filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>({from:x.period_start,to:x.period_end,amount:x.balance}))} show={(a:string,b:string)=>{F(a);T(b)}}/>}
   <ErrorText e={err}/>
-  <p className="muted small">Supervisors without a bank account show in red: choose their account on the sheet first. After paying, enter the payment date in the yellow column. For a part payment, change AMOUNT to what was paid. Then upload the file in step 2.</p>
+  <p className="muted small">After paying, type the payment date in the yellow column. A red row has no bank account yet.</p>
  </Section>;
 }
 

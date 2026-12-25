@@ -183,6 +183,64 @@ def photo(name, raw):
     return stem + ".jpg", out.getvalue()
 
 
+def sheet_file(name, raw):
+    """What Accounts may upload as a supervisor's sheet. Returns ("excel" or "photo", name, bytes): old Excel and CSV files
+    become .xlsx, a one-page PDF becomes a photo."""
+    require(0 < len(raw) <= MAX_PHOTO, "The file must be under 15 MB.")
+    ext = Path(str(name or "")).suffix.lower()
+    if raw[:2] == b"PK":
+        return "excel", name, raw
+    if ext in (".xls", ".csv"):
+        from openpyxl import Workbook
+        book = Workbook(); book.remove(book.active)
+        try:
+            if ext == ".csv":
+                import csv
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    text = raw.decode("cp1252")
+                page = book.create_sheet("Sheet")
+                for row in csv.reader(io.StringIO(text)):
+                    page.append(row)
+            else:
+                import xlrd
+                old = xlrd.open_workbook(file_contents=raw)
+                for s in old.sheets():
+                    page = book.create_sheet(s.name[:31])
+                    for i in range(min(s.nrows, 5000)):
+                        page.append([xlrd.xldate_as_datetime(c.value, old.datemode) if c.ctype == xlrd.XL_CELL_DATE else c.value for c in s.row(i)])
+        except Exception as e:
+            raise ValueError("This file could not be opened. Save it again as Excel, or upload a photo of the sheet.") from e
+        out = io.BytesIO(); book.save(out)
+        return "excel", Path(name).stem + ".xlsx", out.getvalue()
+    if raw[:5] == b"%PDF-":
+        from contextlib import closing
+        import pypdfium2 as pdfium
+        try:
+            with closing(pdfium.PdfDocument(raw)) as pdf:
+                pages, page = len(pdf), pdf[0]
+                image = page.render(scale=2200 / max(page.get_size())).to_pil().convert("RGB")
+        except pdfium.PdfiumError as e:
+            raise ValueError("This PDF could not be opened. Upload a photo of the sheet instead.") from e
+        require(pages == 1, f"This PDF has {pages} pages. Upload the page with the expense sheet as a photo or a one-page PDF.")
+        out = io.BytesIO(); image.save(out, "JPEG", quality=90)
+        name, raw = Path(name).stem + ".jpg", out.getvalue()
+    return ("photo", *photo(name, raw))
+
+
+def office_photo(db, u, sup, start, end, name, raw):
+    """Accounts add the photo of a hand-filled sheet. The same photo may be used again, for example to compare it once more."""
+    se.writer(u)
+    p = dict(kind="expense", period_start=start, period_end=end)
+    start, end = _dates("expense", p, db, sup)
+    _sheet_open(db, sup, start, end)
+    old = db.execute("SELECT id,status FROM fs_bill WHERE supervisor=? AND digest=? ORDER BY id DESC LIMIT 1", (sup["id"], hashlib.sha256(raw).hexdigest())).fetchone()
+    require(not old or old["status"] != "Added", "This photo is already on an expense sheet as a bill.")
+    send_paper(db, u, sup, p, name, raw, again=old["id"] if old else 0)
+    return old["id"] if old else db.execute("SELECT max(id) FROM fs_bill WHERE supervisor=?", (sup["id"],)).fetchone()[0]
+
+
 def _store(raw):
     digest = hashlib.sha256(raw).hexdigest()
     target = DATA / "files" / digest
@@ -641,7 +699,68 @@ def photo_sheet(db, u, bid):
                 recorded=[dict(date=d, category=c, amount=fmt(v)) for (d, c), v in sorted(ours.items())]), DATA / "files" / bill["digest"]
 
 
+_reading = {}  # Sheet photos being read in the background: photo id -> event set when finished.
+
+
+def read_later(u, bid, compare=False):
+    """Read a sheet photo in the background, so nobody waits for it. compare: go on to the comparison when every line was read."""
+    import threading
+    busy = _reading.get(bid)
+    if busy and not compare:
+        return
+    done = _reading[bid] = threading.Event()
+
+    def work():
+        try:
+            if busy:  # It was uploaded again while being read, perhaps for other dates.
+                busy.wait(300)
+            sheet = _read_photo(u, bid, again=bool(busy))
+            found = sheet["rows"]
+            if compare and found and all(x.get("date") and x.get("category") and x.get("amount") for x in found):
+                from database import transaction
+                with transaction() as db:
+                    review_photo(db, u, bid, dict(entries=[dict(date=x["date"], category=x["category"], amount=x["amount"], paid="me", unsure=not x.get("agrees")) for x in found], notes=sheet["notes"]))
+        except Exception:  # The photo stays on the list, and a person checks it there.
+            import logging
+            logging.getLogger(__name__).warning("Sheet photo %s is left for a person to check", bid, exc_info=True)
+        finally:
+            if _reading.get(bid) is done:
+                del _reading[bid]
+            done.set()
+    threading.Thread(target=work, daemon=True).start()
+
+
+def sheet_photos(db, u):
+    """Photos of expense sheets that are not compared yet."""
+    se.reader(u)
+    out = rows(db, """SELECT b.id,b.supervisor,s.name supervisor_name,s.code supervisor_code,b.name file_name,b.uploaded_at received,
+        json_extract(b.guess,'$.period_start') period_start,json_extract(b.guess,'$.period_end') period_end,coalesce(json_extract(b.guess,'$.read'),0) read
+        FROM fs_bill b JOIN fs_supervisor s ON s.id=b.supervisor WHERE b.status='To check' AND json_extract(b.guess,'$.sheet_form') IS NOT NULL ORDER BY b.id DESC""")
+    return [dict(x, photo=True, status="Reading" if x["id"] in _reading else "Photo") for x in out]
+
+
+def read_waiting(u, photos):
+    """Sheets that came by link or WhatsApp are read before anyone opens them."""
+    import photo_reader
+    if u["role"] in ("Accounts", "Signatory") and photo_reader.available() and not _reading:
+        for x in [x for x in photos if not x["read"]][:1]:
+            read_later(u, x["id"])
+
+
+def photo_state(db, u, bid):
+    se.reader(u)
+    g = json.loads(one(db, "SELECT guess FROM fs_bill WHERE id=?", (bid,))["guess"])
+    up = db.execute("SELECT f.id FROM fs_form x JOIN fs_upload f ON f.id=x.upload WHERE x.id=? AND f.status='Open'", (g.get("sheet_form") or 0,)).fetchone()
+    return dict(reading=bid in _reading, upload=up[0] if up else None)
+
+
 def read_photo_sheet(u, bid, again=False):
+    if bid in _reading:
+        _reading[bid].wait(300)
+    return _read_photo(u, bid, again)
+
+
+def _read_photo(u, bid, again=False):
     """Read the handwriting once and keep the result. The slow part runs without holding the database."""
     from database import connect, transaction
     import sheet_reader
@@ -664,12 +783,15 @@ def review_photo(db, u, bid, payload):
     se.writer(u)
     bill = one(db, "SELECT * FROM fs_bill WHERE id=?", (bid,))
     guess = json.loads(bill["guess"])
-    require(bill["status"] == "To check" and guess.get("sheet_form"), "Refresh the list and check the sheet.")
+    require(bill["status"] in ("To check", "With sheet") and guess.get("sheet_form"), "Refresh the list and check the sheet.")
     sup = se._supervisor(db, bill["supervisor"])
     f = _form(db, sup, guess["sheet_form"])
-    require(f["source"] == "photo" and f["kind"] == "expense" and not f["upload"], "Sheet already reviewed.")
+    # A wrong reading can be corrected until the comparison is saved.
+    require(f["source"] == "photo" and f["kind"] == "expense" and (not f["upload"] or db.execute(
+        "SELECT 1 FROM fs_upload WHERE id=? AND status='Open'", (f["upload"],)).fetchone()), "Sheet already reviewed.")
     start, end = f["period_start"], f["period_end"]
-    require(not db.execute("""SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=?
+    # With a draft sheet a newer photo takes the place of an unfinished comparison, the same as a newer Excel file.
+    require(se._find_sheet(db, sup["id"], start, end) or not db.execute("""SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=?
         AND status IN ('Open','Settled')""", (sup["id"],start,end)).fetchone(), "A comparison already exists for this period.")
     entries = payload.get("entries")
     require(isinstance(entries, list) and all(isinstance(x, dict) and re.fullmatch(r"\d{1,6}(?:\.\d{1,2})?", str(x.get("amount",""))) for x in entries),
@@ -677,13 +799,23 @@ def review_photo(db, u, bid, payload):
     f["data"] = _shape("expense", dict(entries=[dict(date=x.get("date"), category=x.get("category"),
         amount=x["amount"], paid=x.get("paid")) for x in entries], note=f"Reviewed sheet photo #{bid}"), start, end)
     detail = _send_expense(db, u, sup, f)
-    db.execute("UPDATE fs_bill SET status='With sheet',done_by=?,done_at=? WHERE id=?", (u["id"], now(), bid))
+    upload = db.execute("SELECT upload FROM fs_form WHERE id=?", (f["id"],)).fetchone()[0]
+    unsure = {(x.get("date"), x.get("category"), Decimal(str(x["amount"]))) for x in entries if x.get("unsure")}
+    if unsure:
+        up = one(db, "SELECT items,rows FROM fs_upload WHERE id=?", (upload,))
+        items, lines = json.loads(up["items"]), json.loads(up["rows"])
+        for x in items + [r["uploaded"] for r in lines if r["uploaded"]]:
+            if (x["date"], x["category"], Decimal(x["amount"])) in unsure:
+                x["unsure"] = True
+        db.execute("UPDATE fs_upload SET items=?,rows=? WHERE id=?", (json.dumps(items), json.dumps(lines), upload))
+    db.execute("UPDATE fs_bill SET status='With sheet',done_by=?,done_at=?,guess=json_set(guess,'$.rows',json(?),'$.notes',json(?),'$.read',1) WHERE id=?",
+               (u["id"], now(), json.dumps([dict(date=x.get("date"), category=x.get("category"), amount=str(x["amount"]), paid=x.get("paid") or "me", agrees=not x.get("unsure")) for x in entries]), json.dumps(payload.get("notes") or []), bid))
     audit(db, u["id"], "Reviewed supervisor sheet photo", "fs_bill", bid, detail)
-    return dict(ok=True)
+    return dict(ok=True, upload=upload)
 
 
-def send_paper(db, u, sup, p, name, raw, *, sheet_text=""):
-    """A photo or Excel of a sheet already filled on paper or elsewhere."""
+def send_paper(db, u, sup, p, name, raw, *, sheet_text="", again=0):
+    """A photo or Excel of a sheet already filled on paper or elsewhere. again: the saved photo Accounts use once more."""
     kind = p.get("kind")
     require(kind in KINDS, "Choose a wage sheet or an expense sheet.")
     excel = name.lower().endswith(".xlsx")
@@ -697,9 +829,14 @@ def send_paper(db, u, sup, p, name, raw, *, sheet_text=""):
         upload = se.upload_sheet(db, u, sup["id"], start, end, name, raw, replace=True)
     elif kind == "expense":
         digest = _store(raw)
-        require(not have_bill(db, sup, raw), "Accounts already have this photo.")
-        photo_id = insert(db, "fs_bill", supervisor=sup["id"], name=name, digest=digest, uploaded_by=u["id"], uploaded_at=now(), text=sheet_text[:20000], status="To check",
-               guess=json.dumps(dict(whole_sheet=True, review_reason=f"Expense sheet photo for {_span(start, end)}, sent by the supervisor.")))
+        require(again or not have_bill(db, sup, raw), "Accounts already have this photo.")
+        guess = json.dumps(dict(whole_sheet=True, review_reason=f"Expense sheet photo for {_span(start, end)}, sent by the supervisor."))
+        if again:
+            photo_id = again
+            db.execute("UPDATE fs_bill SET status='To check',note='',done_by=NULL,done_at=NULL,guess=? WHERE id=?", (guess, again))
+        else:
+            photo_id = insert(db, "fs_bill", supervisor=sup["id"], name=name, digest=digest, uploaded_by=u["id"], uploaded_at=now(), text=sheet_text[:20000],
+                              status="To check", guess=guess)
     else:
         from intake import enqueue
         doc, again = enqueue(db, name, raw, u["id"], CHANNEL)
@@ -846,6 +983,15 @@ def ulb_names(db):
 
 # ---------------- What Accounts see ----------------
 
+def _plates_read(db, f):
+    """All plates on a photo of a wage sheet, once it has been read."""
+    if f["source"] != "photo":
+        return ""
+    r = db.execute("SELECT json_extract(result,'$.wage') FROM document WHERE id=?", (f["doc"],)).fetchone()
+    sheet = json.loads(r[0]) if r and r[0] else None
+    return str(sum(int(n) for w in sheet["workers"] for n in w["days"].values())) if sheet else ""
+
+
 def wage_inbox(db, u):
     """Wage sheets sent by supervisors: new ones first, with the wage sheet that uses each."""
     se.reader(u)
@@ -856,7 +1002,7 @@ def wage_inbox(db, u):
         use = wage_use(db, f["doc"])
         word = "Used" if use else {"Returned": "Sent back", "Draft": "Supervisor is changing it", "Done": "Not needed"}.get(f["status"], "New")
         out.append(dict({k: f[k] for k in ("id", "supervisor", "name", "code", "pc_name", "ulb", "period_start", "period_end", "sent", "source", "doc", "note")},
-                        state=word, comparison=use and use["id"], rate=f["data"].get("rate") or "", remark=f["data"].get("note") or "",
+                        state=word, comparison=use and use["id"], plates_read=_plates_read(db, f), rate=f["data"].get("rate") or "", remark=f["data"].get("note") or "",
                         photos=rows(db, "SELECT id,name FROM fs_form_photo WHERE form=?", (f["id"],)), **summary(f)))
     return dict(items=sorted(out, key=lambda x: x["state"] != "New"))
 

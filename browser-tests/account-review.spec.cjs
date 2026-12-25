@@ -28,7 +28,7 @@ test('focused bill review, spreadsheet paste, undo and draft recovery',async({pa
  await expect(card.getByRole('button',{name:'Save & next'})).toBeEnabled();
  await card.getByPlaceholder('0',{exact:true}).press('Control+Enter');
  await expect.poll(async()=>Number((await sheet()).total)).toBe(80);
- await expect(page.getByText(/Recognition results/)).toBeVisible();
+ await expect(page.getByText(/How well photos were read/)).toBeVisible();
  await page.getByRole('button',{name:'Supervisor expenses',exact:true}).click();
  async function open(){
   await page.getByRole('button',{name:'All dates',exact:true}).click();

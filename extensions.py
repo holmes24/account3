@@ -2,8 +2,12 @@
 
 Every route enforces its role checks in the backend module it calls.
 """
+import hashlib
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from database import connect, transaction
 
@@ -281,7 +285,6 @@ def build_router(user):
     @r.post("/qr-inbox")
     async def inbox_upload(file:UploadFile=File(...), supervisor:int=Form(0), category:str=Form(""),
                            date:str=Form(...), token:str=Form(...), u=Depends(user)):
-        from starlette.concurrency import run_in_threadpool
         with connect() as db:
             se.submission_owner(db,u,supervisor)
         image = await run_in_threadpool(inbox.read_image, await file.read(inbox.MAX_BYTES+1))
@@ -379,17 +382,29 @@ def build_router(user):
     @r.get("/supervisor-expenses/uploads")
     def fs_uploads(sheet: int = 0, u=Depends(user)):
         with connect() as db:
-            return {"items": se.uploads(db, u, sheet or None)}
+            out = {"items": se.uploads(db, u, sheet or None)}
+            if not sheet:
+                import field_links as fl
+                out["photos"] = fl.sheet_photos(db, u)
+                fl.read_waiting(u, out["photos"])
+            return out
 
     @r.post("/supervisor-expenses/uploads")
     async def fs_upload(supervisor: int = Form(...), period_start: str = Form(...), period_end: str = Form(...),
                         file: UploadFile = File(...), u=Depends(user)):
-        from intake import MAX_BYTES
-        raw = await file.read(MAX_BYTES + 1)
-        from database import require
-        require(len(raw) <= MAX_BYTES, "The file is too large.")
-        with transaction() as db:
-            return {"id": se.upload_sheet(db, u, supervisor, period_start, period_end, file.filename or "supervisor-sheet.xlsx", raw)}
+        import field_links as fl
+        raw = await file.read(fl.MAX_PHOTO + 1)
+
+        def save():
+            # Excel is compared at once. A photo or PDF is first read and checked by a person.
+            kind, name, data = fl.sheet_file(file.filename or "supervisor-sheet.xlsx", raw)
+            with transaction() as db:
+                if kind != "photo":
+                    return {"id": se.upload_sheet(db, u, supervisor, period_start, period_end, name, data)}
+                photo = fl.office_photo(db, u, se._supervisor(db, supervisor), period_start, period_end, name, data)
+            fl.read_later(u, photo, compare=True)
+            return {"photo": photo}
+        return await run_in_threadpool(save)
 
     @r.get("/supervisor-expenses/uploads/{uid}")
     def fs_upload_detail(uid: int, u=Depends(user)):
@@ -428,8 +443,17 @@ def build_router(user):
     @r.post("/supervisor-expenses/bills")
     async def fs_bill_upload(supervisor: int = Form(...), draft: int = Form(0), auto: bool = Form(False), file: UploadFile = File(...), u=Depends(user)):
         raw = await file.read(sb.MAX_BYTES + 1)
-        with transaction() as db:
-            return sb.upload(db, u, supervisor, file.filename, raw, auto=auto, draft=draft)
+        def add():
+            ext = Path(str(file.filename or "bill.jpg")).suffix.lower()
+            with connect() as db:
+                sup = se.submission_owner(db, u, supervisor)
+                se._supervisor(db, int(sup))
+                had = db.execute("SELECT 1 FROM fs_bill WHERE supervisor=? AND digest=?", (sup, hashlib.sha256(raw).hexdigest())).fetchone()
+            # Reading is slow, so it runs before the database is held and away from the other screens.
+            text = sb.read_text(raw, ext) if ext in sb.IMAGES and 0 < len(raw) <= sb.MAX_BYTES and (auto or not had) else None
+            with transaction() as db:
+                return sb.upload(db, u, supervisor, file.filename, raw, auto=auto, draft=draft, text=text)
+        return await run_in_threadpool(add)
 
     @r.get("/supervisor-expenses/bills/drafts")
     def fs_bill_drafts(supervisor: int, u=Depends(user)):

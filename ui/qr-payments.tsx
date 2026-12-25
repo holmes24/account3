@@ -54,7 +54,7 @@ function Register({reloadPeople,advance,opts,canWrite,open}:any){
  }
  return <div className="wb-grid">
   {canWrite&&<Section title={advance?'Record spending from a QR advance':'Record a company QR payment'}
-   sub={advance?'Choose the advance already matched to the sheet. Spending uses its balance without a second deduction.':'The company-paid amount comes off the supervisor’s reimbursement.'}>
+   sub={advance?'It is taken from the advance, not cut a second time.':'What the company paid is not paid again to the supervisor.'}>
    <div className="fields four">
     <L label="Payment date"><input type="date" value={form.date} onChange={e=>update({date:e.target.value,advance:''})}/></L>
     <L label="Field supervisor"><select value={form.supervisor} onChange={e=>{const s=opts.supervisors.find(x=>String(x.id)===e.target.value);update({supervisor:e.target.value,ulb:s?.ulb||'',advance:''})}}>
@@ -69,7 +69,7 @@ function Register({reloadPeople,advance,opts,canWrite,open}:any){
     <button className="soft" disabled={!supervisor} onClick={()=>show(true)}>Record advance given</button></>}
     <L label="Amount (₹)"><input inputMode="decimal" value={form.amount} onChange={e=>set({...form,amount:e.target.value})}/></L>
     <L label="Bank, number or QR details (optional)"><input value={form.bank} onChange={e=>set({...form,bank:e.target.value})}/></L>
-    <L label="Beneficiary (optional)"><input value={form.beneficiary} onChange={e=>set({...form,beneficiary:e.target.value})}/></L>
+    <L label="Paid to (optional)"><input value={form.beneficiary} onChange={e=>set({...form,beneficiary:e.target.value})}/></L>
     {drafts.length>1&&<L label="Draft sheet"><select value={sheetId} onChange={e=>{pick(e.target.value);select('')}}><option value="">Choose period…</option>{drafts.map(x=><option key={x.id} value={x.id}>#{x.id} · {ddmmyyyy(x.period_start)} – {ddmmyyyy(x.period_end)}</option>)}</select></L>}
    </div>
    {form.date&&supervisor&&form.category&&form.ulb&&(!drafts.length||sheet)&&<>
@@ -86,9 +86,8 @@ function Register({reloadPeople,advance,opts,canWrite,open}:any){
   </Section>}
   <Section title={advance?'QR advance spending':'Company QR register'}>
    <DataTable key={String(advance)} rows={rows} empty="No payments recorded." cols={[
-    {key:'date',label:'Date',date:true},{key:'ulb',label:'ULB'},{key:'name',label:'Supervisor'},{key:'category',label:'Expense head'},
-    {key:'description',label:'Description'},{key:'amount',label:'Amount',money:true},
-    ...(advance?[{key:'advance',label:'Advance #'}]:[]),{key:'bank',label:'Bank / QR'},{key:'beneficiary',label:'Beneficiary'},
+    {key:'date',label:'Date',date:true},{key:'name',label:'Supervisor',render:r=><>{r.name}<small className="block muted">{r.ulb}</small></>},{key:'category',label:'Expense',render:r=><>{r.category}{r.description&&r.description!==r.category&&<small className="block muted">{r.description}</small>}</>},{key:'amount',label:'Amount',money:true},
+    ...(advance?[{key:'advance',label:'Advance #'}]:[]),{key:'bank',label:'Paid to',render:r=><>{r.beneficiary||r.bank||'—'}{r.beneficiary&&r.bank&&<small className="block muted">{r.bank}</small>}</>},
     {key:'sheet',label:'Sheet',render:r=><button className="textbtn" onClick={()=>open(r.sheet)}>#{r.sheet} · {r.status}</button>},
     {key:'id',label:'',render:r=>canWrite&&r.id&&r.status==='Draft'?<Busy cls="textbtn danger small" label="Unlink" confirm="Remove this payment link? The expense line stays on the sheet." run={async()=>{await api(endpoint+'/'+r.id+'/undo',{});done(0);await reload()}}/>:null}
    ]}/>

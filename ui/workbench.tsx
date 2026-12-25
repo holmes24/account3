@@ -15,7 +15,9 @@ const tone:Record<string,string>={Connected:'good',Succeeded:'good',Approved:'go
  Draft:'grey','Not tested':'grey','Not configured':'grey',Superseded:'grey',Revised:'grey',Retired:'grey',
  Proposed:'amber','Pending confirmation':'amber','Needs review':'amber',Unverified:'amber',Unallocated:'amber','Partially failed':'amber','Last synchronization failed':'red',
  Failed:'red',Rejected:'red',Missing:'red',Unmapped:'red'};
-export function Pill({v}:{v:any}){const text=String(v??'—');const key=Object.keys(tone).find(k=>text===k||text.startsWith(k+':')||(k==='Unmapped'&&text.startsWith('Unmapped'))||(k==='Failed'&&text.startsWith('Overdue')));return <span className={'pill '+(key?tone[key]:text.startsWith('Overdue')?'red':'grey')}>{text}</span>}
+// Stored status words that an accountant would not use.
+export const SAY:any={Submitted:'Being checked','Coordinator confirmed':'Waiting for Signatory',Unallocated:'Not used yet','Partially allocated':'Partly used','Fully allocated':'Used','Pending confirmation':'Awaiting approval',Synchronizing:'Fetching',Superseded:'Replaced',Revised:'Replaced',Proposed:'To confirm',Unmapped:'Not matched',Mapped:'Matched','Partially failed':'Partly failed','Last synchronization failed':'Last fetch failed','Cached data available':'Saved counts available'};
+export function Pill({v}:{v:any}){const text=String(v??'—');const key=Object.keys(tone).find(k=>text===k||text.startsWith(k+':')||(k==='Unmapped'&&text.startsWith('Unmapped'))||(k==='Failed'&&text.startsWith('Overdue')));return <span className={'pill '+(key?tone[key]:text.startsWith('Overdue')?'red':'grey')}>{SAY[text]||text}</span>}
 
 export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()=>Promise<void>]{
  const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
@@ -42,7 +44,7 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
 }
 
 export type Col={key:string,label:string,render?:(row:any)=>any,num?:boolean,money?:boolean,date?:boolean,cls?:(row:any)=>string};
-export function DataTable({rows,cols,empty='No records',onRow,search=true,initialSort,pageSize=200,toolbar}:{rows:any[],cols:Col[],empty?:string,onRow?:(r:any)=>void,search?:boolean,initialSort?:string,pageSize?:number,toolbar?:any}){
+export function DataTable({rows,cols,empty='No records',onRow,search=true,initialSort,pageSize=50,toolbar}:{rows:any[],cols:Col[],empty?:string,onRow?:(r:any)=>void,search?:boolean,initialSort?:string,pageSize?:number,toolbar?:any}){
  const [q,Q]=useState(''),[sort,S]=useState<string>(initialSort||''),[dir,D]=useState(1),[limit,L]=useState(pageSize);
  const shown=useMemo(()=>{let out=rows||[];if(q){const t=q.toLowerCase();out=out.filter(r=>cols.some(c=>String(r[c.key]??'').toLowerCase().includes(t)))}
   if(sort){const c=cols.find(x=>x.key===sort);out=[...out].sort((a,b)=>{const k=c?.sortBy||sort;let x=a[k],y=b[k];if(c?.num||c?.money){x=Number(x??-Infinity);y=Number(y??-Infinity)}else{x=String(x??'');y=String(y??'')}return (x<y?-1:x>y?1:0)*dir})}return out},[rows,q,sort,dir]);
@@ -53,7 +55,9 @@ export function DataTable({rows,cols,empty='No records',onRow,search=true,initia
 }
 
 /** A titled block. `step` numbers it when the blocks on a page are done one after another. */
-export function Section({title,sub,actions,children,step}:any){return <section className="panel wb-section"><header className="wb-head"><div><h2>{step&&<span className="stepno" aria-hidden="true">{step}</span>}{title}</h2>{sub&&<p className="muted">{sub}</p>}</div>{actions&&<div className="row gap">{actions}</div>}</header><div className="wb-body">{children}</div></section>}
+/** `how` holds the longer explanation: closed until someone asks for it. */
+export const How=({children}:any)=><details className="how"><summary>How this works</summary><div>{children}</div></details>;
+export function Section({title,sub,how,actions,children,step}:any){return <section className="panel wb-section"><header className="wb-head"><div><h2>{step&&<span className="stepno" aria-hidden="true">{step}</span>}{title}</h2>{sub&&<p className="muted">{sub}</p>}{how&&<How>{how}</How>}</div>{actions&&<div className="row gap">{actions}</div>}</header><div className="wb-body">{children}</div></section>}
 export function Note({kind='info',children}:any){return <p className={'wb-note '+kind}>{children}</p>}
 export function ErrorText({e}:{e:string}){return e?<p className="error" role="alert">{e}</p>:null}
 export function Busy({run,label,cls='primary',disabled=false,confirm}:{run:()=>Promise<any>,label:string,cls?:string,disabled?:boolean,confirm?:string}){const [b,B]=useState(false),[e,E]=useState('');return <span className="busywrap"><button className={cls} disabled={b||disabled} onClick={async()=>{if(confirm&&!window.confirm(confirm))return;B(true);E('');try{await run()}catch(x:any){E(x.message)}finally{B(false)}}}>{b?'Working…':label}</button>{e&&<small className="error inline" role="alert">{e}</small>}</span>}

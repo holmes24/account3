@@ -23,6 +23,7 @@ data-snapshot/
 *.bundle
 backups/
 .venv-ocr/
+.venv-reader/
 test-results/
 playwright-report/
 .pytest_cache/

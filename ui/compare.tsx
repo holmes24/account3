@@ -68,7 +68,7 @@ export function Compare({s,close,finish}:any){
   }catch(x:any){E(x.message||'Could not save the approval sheet.');B(false)}
  }
 
- return <Modal title="Compare wage sheets" sub="Choose the field sheet and matching Scanify/Accounts workbook. This saves an approval Excel in Reports → Wage approval sheets. It does not create a wage claim or record a payment." wide onClose={close}>
+ return <Modal title="Compare wage sheets" sub="Choose the field sheet and the matching Scanify file. The result is saved under Reports, Wage approval sheets." wide onClose={close}>
   <div className="workflowNotice"><b>What this does</b><span>Reads both sources · compares H/S/L/D/M · uses the lower count in each category · calculates at the Accounts rate · saves the final approval sheet.</span></div>
   <Form label="Compare sources" cancel={close} onSave={async d=>{
    const payees=parseNames(fieldPayees);const persons=Number(fieldPersons||payees.length||1);

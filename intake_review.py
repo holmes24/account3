@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS ix_document_correction ON document_correction(documen
 
 DOC_TYPES = {"Wage sheet", "Expense sheet", "Advance request", "Fooding request", "Travel ticket", "Hotel bill", "Petrol bill",
              "QR payment screenshot", "Scanify export", "Tracko-field report", "Policy or rate chart", "Supporting document"}
-CHANNELS = {"WhatsApp (downloaded manually)", "WhatsApp export", "Email", "Hand delivered", "Web upload", "House Scanify", "Tracko-field", "WhatsApp Business"}
+CHANNELS = {"WhatsApp (downloaded manually)", "WhatsApp export", "Email", "Hand delivered", "Web upload", "House Scanify", "Tracko-field", "WhatsApp Business", "Supervisor link"}
 META = ("sender", "received_at", "source_channel", "ulb", "doc_type", "person", "period_from", "period_to")
 
 
@@ -43,6 +43,12 @@ def review(db, u, did):
     meta = db.execute("SELECT * FROM document_meta WHERE document=?", (did,)).fetchone()
     meta = dict(meta) if meta else {"document": did, "status": "Unverified", "values_json": "{}", "source_channel": doc["channel"]}
     meta["values"] = json.loads(meta.pop("values_json") or "{}")
+    sheet = _wage_sheet(db, u, doc)
+    if sheet and meta["status"] != "Verified":
+        # What the supervisor's own message already says is never asked again.
+        sent = dict(sender=sheet["supervisor"], ulb=sheet["ulb"], doc_type="Wage sheet", period_from=sheet["start"], period_to=sheet["end"],
+                    source_channel="WhatsApp Business" if doc["name"].startswith("WhatsApp") else "Supervisor link", received_at=_local(doc["received"]))
+        meta.update({k: v for k, v in sent.items() if not meta.get(k) or k == "source_channel" and meta[k] == doc["channel"]})
     result = json.loads(doc["result"] or "{}")
     level, hint = confidence(result)
     warnings = []
@@ -56,8 +62,32 @@ def review(db, u, did):
         duplicates = [{"id": x["id"]} for x in duplicates]
     history = rows(db, "SELECT c.field,c.old,c.new,c.time,p.name FROM document_correction c LEFT JOIN person p ON p.id=c.actor WHERE c.document=? ORDER BY c.id DESC", (did,))
     missing = [k for k in ("sender", "doc_type", "ulb") if not meta.get(k)]
-    return dict(meta=meta, confidence=level, confidence_note=hint, warnings=warnings, missing=missing,
+    return dict(sheet=sheet, meta=meta, confidence=level, confidence_note=hint, warnings=warnings, missing=missing,
                 duplicates=duplicates, history=history, doc_types=sorted(DOC_TYPES), channels=sorted(CHANNELS))
+
+
+def _local(received):
+    """The Indian time, as the date and time box needs it."""
+    from datetime import datetime, timedelta, timezone
+    try:
+        when = datetime.fromisoformat(received)
+    except ValueError:
+        return ""
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M")
+
+
+def _wage_sheet(db, u, doc):
+    """A wage sheet a supervisor sent: whose it is, and the wage sheet made from it."""
+    import field_links as fl
+    import field_wages as fw
+    form = fw.wage_form(db, doc["id"])
+    if not form or u["role"] not in {"Accounts", "Signatory", "Auditor"}:
+        return None
+    used = fl.wage_use(db, doc["id"])
+    other = db.execute("SELECT id FROM wage_comparison WHERE wage_type='Regular wages' AND status NOT IN ('Rejected','Revised') AND ulb=? AND period_from<=? AND period_to>=? ORDER BY id DESC LIMIT 1",
+                       (form["ulb"], form["period_end"], form["period_start"])).fetchone()
+    return dict(supervisor=form["supervisor_name"], ulb=form["ulb"], start=form["period_start"], end=form["period_end"], waiting=form["status"] == "Sent",
+                photo=form["source"] == "photo", used=used and used["id"], other=other[0] if other and not used else None)
 
 
 def save(db, u, did, p):

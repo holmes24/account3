@@ -40,6 +40,13 @@ const ACCOUNTS:Act[]=[
  {action:'Back to draft',label:'Back to draft',reason:'What must be changed?',need:true,ok:r=>free(r)&&r.stage!=='Draft'}];
 const SIGN:Act={action:'Approve',label:'Approve for payment',cls:'primary',ok:r=>r.status==='Coordinator approved'};
 
+/** The same days for every meal is one short line; otherwise one line for each meal. */
+function Meals({r}:any){
+ const given=MEALS.filter(([k])=>Number(r[k])||r[k+'_days']),same=given.length>0&&given.every(([k])=>r[k+'_days']===r[given[0][0]+'_days']);
+ const each=given.map(([k,label])=>`${label} ${r[k+'_days']} × ${inr(r[k])}`);
+ if(same)return <span className="nowrap" title={each.join(', ')}>{r[given[0][0]+'_days']} days × {inr(sum(given.map(([k])=>String(r[k]))))}<small>{given.length===3?'All meals':given.map(([,label])=>label).join(' and ')}</small></span>;
+ return <span className="wf-meals">{given.map(([k,label])=><span key={k}><i>{label}</i> {r[k+'_days']} × {inr(r[k])}</span>)}</span>;
+}
 export function WeeklyList({user,week,setWeek}:any){
  const [d,err,load]=useLoad<any>('weekly-fooding?week_start='+week,[week]);
  const [ticked,T]=useState<number[]>([]),[ask,Ask]=useState<Act|null>(null),[note,N]=useState(''),[box,B]=useState<any>(null),[msg,M]=useState(''),[show,S]=useState('Everyone');
@@ -60,27 +67,25 @@ export function WeeklyList({user,week,setWeek}:any){
  const cols:any[]=[
   ...(canTick?[{key:'tick',label:'Tick',render:(r:any)=><input type="checkbox" aria-label={'Tick '+r.name} checked={ticked.includes(r.id)} onChange={e=>{Ask(null);T(e.target.checked?[...ticked,r.id]:ticked.filter(x=>x!==r.id))}}/>}]:[]),
   {key:'name',label:'Name',render:(r:any)=><><b>{r.name}</b><small>{[r.unit,r.ulb].filter(Boolean).join(' · ')}</small></>},
-  {key:'days',label:'Days × rate',render:(r:any)=><span className="wf-meals">{MEALS.filter(([k])=>Number(r[k])||r[k+'_days']).map(([k,label])=><span key={k}><i>{label}</i> {r[k+'_days']} × {inr(r[k])}</span>)}</span>},
+  {key:'days',label:'Days × rate',render:(r:any)=><Meals r={r}/>},
   {key:'gross',label:'Week total',money:true},
-  {key:'cuts',label:'Less',num:true,render:(r:any)=><>{Number(r.leave_cut)>0&&<span className="wf-cut">− {inr(r.leave_cut)}<small>Last leave: {r.leave_text}</small></span>}{Number(r.other_cut)>0&&<span className="wf-cut">− {inr(r.other_cut)}<small>Other deduction</small></span>}{!Number(r.leave_cut)&&!Number(r.other_cut)&&'—'}</>},
+  {key:'cuts',label:'Less',num:true,render:(r:any)=><>{Number(r.leave_cut)>0&&<span className="wf-cut">− {inr(r.leave_cut)}<small>Leave: {r.leave_text}</small></span>}{Number(r.other_cut)>0&&<span className="wf-cut">− {inr(r.other_cut)}<small>Other deduction</small></span>}{!Number(r.leave_cut)&&!Number(r.other_cut)&&'—'}</>},
   {key:'payable',label:'Payable',num:true,render:(r:any)=><b>{inr(r.payable)}</b>},
-  {key:'accounts',label:'Accounts',render:(r:any)=>r.cancelled?<><span className="pill grey">Cancelled</span><small>{r.cancel_note}</small></>:r.hold?<><span className="pill red">Hold</span><small>{r.hold_note}</small></>:r.stage==='Draft'?<span className="pill grey">Not sent yet</span>:<span className="pill good">Sent</span>},
-  {key:'pcs_name',label:'Coordinator',render:(r:any)=><>{r.pcs_name||'Not chosen'}{r.decision?<><span className={'pill '+(r.decision==='Hold'?'red':'good')}>{r.decision==='Hold'?'Hold':'Approved'}</span><small>{r.decision_note}{r.decided_name&&r.decided_name!==r.pcs_name?` (written down by ${r.decided_name})`:''}</small></>:r.stage!=='Draft'&&!r.cancelled&&<span className="pill amber">Waiting</span>}</>},
-  {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+TONE[r.status]}>{r.status}</span>{r.status==='Paid'&&<small>{ddmmyyyy(r.paid_on)}{r.utr?' · '+r.utr:''}</small>}{finance&&r.status==='Approved for payment'&&!r.bank_ok&&<small className="fs-red">Bank account missing</small>}{r.details&&<small>{r.details}</small>}</>},
+  {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+TONE[r.status]}>{r.status}</span><small>Coordinator: {r.pcs_name||'not chosen'}{r.decision==='Hold'?', on hold':r.decision?', approved':''}{r.decided_name&&r.decided_name!==r.pcs_name?` (written down by ${r.decided_name})`:''}</small>{[r.cancelled&&r.cancel_note,r.hold&&r.hold_note,r.decision_note].filter(Boolean).map((t:string)=><small key={t}>{t}</small>)}{r.status==='Paid'&&<small>{ddmmyyyy(r.paid_on)}{r.utr?' · '+r.utr:''}</small>}{finance&&r.status==='Approved for payment'&&!r.bank_ok&&<small className="fs-red">Bank account missing</small>}{r.details&&<small>{r.details}</small>}</>},
   {key:'go',label:'',render:(r:any)=><span className="row gap wrap">
     {finance&&r.stage==='Draft'&&!r.cancelled&&<button className="soft small" onClick={()=>B({type:'edit',r})}>Change days</button>}
     {finance&&r.stage==='Approved'&&!r.cancelled&&<button className="soft small" onClick={()=>B({type:'leave',r})}>Leave</button>}
     {!coordinator&&<button className="textbtn small" onClick={()=>B({type:'history',r})}>History</button>}</span>}];
  const weeks:string[]=Array.from(new Set([week,mondayOf(),...(d?.weeks||[])])).sort().reverse();
  return <>
-  <Section title="Weekly fooding list" sub={coordinator?'Your team’s fooding advance, Monday to Sunday. Tick people, then approve or hold them. Holding one person does not stop the others.':'Fooding advance for the whole team, Monday to Sunday. Prepare it, send it to the coordinators, get the Signatory’s approval, then pay.'} actions={<Reload load={load}/>}>
+  <Section title="Weekly fooding list" sub={coordinator?'Tick people, then approve or hold them.':'Prepare, send to the coordinators, get approval, then pay.'} how={coordinator?undefined:<>The week is Monday to Sunday. Tick people to see what can be done next for them. Holding one person does not stop the others. If someone took leave in a paid week, press Leave: the amount comes off their next list by itself.</>} actions={<Reload load={load}/>}>
    <div className="row gap wrap wf-week">
     <button className="soft small" aria-label="Previous week" onClick={()=>setWeek(shift(week,-1))}><ChevronLeft size={14}/></button>
     <select aria-label="Week" value={week} onChange={e=>setWeek(e.target.value)}>{weeks.map(w=><option key={w} value={w}>{weekLabel(w)}{w===mondayOf()?' (this week)':''}</option>)}</select>
     <button className="soft small" aria-label="Next week" onClick={()=>setWeek(shift(week,1))}><ChevronRight size={14}/></button>
     {finance&&<>
-     <Busy label={items.length&&!d?.missing?.length?'Everyone is on this list':items.length?`Add ${people(d?.missing?.length||0)} not on this list`:'Prepare this week'} cls={items.length?'soft':'primary'} disabled={!d||(items.length>0&&!d.missing.length)} run={async()=>{const r=await api('weekly-fooding/prepare',{week_start:week});await done(`${people(r.added)} added to this week’s list. Check the days, then send it to the coordinators.`)}}/>
-     <button className="soft" onClick={()=>B({type:'upload'})}><Upload size={14}/>Upload fooding list (Excel)</button>
+     {(!items.length||d?.missing?.length>0)&&<Busy label={items.length?`Add ${people(d?.missing?.length||0)} not on this list`:'Prepare this week'} cls={items.length?'soft':'primary'} disabled={!d||(items.length>0&&!d.missing.length)} run={async()=>{const r=await api('weekly-fooding/prepare',{week_start:week});await done(`${people(r.added)} added to this week’s list. Check the days, then send it to the coordinators.`)}}/>}
+     <button className="soft" onClick={()=>B({type:'upload'})}><Upload size={14}/>Upload Excel list</button>
      {items.length>0&&<Busy cls="soft" label="Excel list to sign" run={()=>download('weekly-fooding/list.xlsx?week_start='+week,`Fooding-list-${week}.xlsx`)}/>}
      {toPay.length>0&&<Busy cls="soft" label="Bank payment sheet" run={()=>download('weekly-fooding/bank.xlsx?week_start='+week+'&paid_from='+encodeURIComponent(localStorage.getItem('fl-paid-from')||'YES BANK'),`Fooding-bank-payment-${week}.xlsx`)}/>}
     </>}
@@ -185,7 +190,7 @@ export function FoodingStaff({user}:any){
  const [old,O]=useState(false),[edit,E]=useState<any>(null),[msg,M]=useState('');
  const [d,err,load]=useLoad<any>('weekly-fooding/staff?archived='+old,[old]);
  const saved=async(text:string)=>{E(null);M(text);await load()};
- return <Section title="Fooding staff" sub="Only the people on this list get weekly fooding. Each person has their own meal rates, coordinator and bank account." actions={finance&&<><label className="wf-all"><input type="checkbox" checked={old} onChange={e=>O(e.target.checked)}/> Show people taken off</label><button className="primary" onClick={()=>{M('');E({})}}><Plus size={14}/>Add person</button></>}>
+ return <Section title="Fooding staff" sub="Only these people get weekly fooding." actions={finance&&<><label className="wf-all"><input type="checkbox" checked={old} onChange={e=>O(e.target.checked)}/> Show people taken off</label><button className="primary" onClick={()=>{M('');E({})}}><Plus size={14}/>Add person</button></>}>
   <ErrorText e={err}/>{msg&&<p className="wb-note" role="status">{msg}</p>}
   {edit&&<StaffForm key={edit.id||'new'} s={edit} coordinators={d?.coordinators||[]} close={()=>E(null)} saved={saved}/>}
   {d&&<DataTable rows={d.items} empty="Nobody is on the fooding staff list yet. Add people here, or upload your Excel fooding list on the Weekly list tab." cols={[
@@ -199,10 +204,10 @@ export function FoodingStaff({user}:any){
 
 function StaffForm({s,coordinators,close,saved}:any){
  const [f,F]=useState<any>({name:'',unit:'',ulb:'',phone:'',breakfast:'50',lunch:'100',dinner:'100',...s,pcs:s.pcs||'',beneficiary:s.beneficiary||''});
- const [banks,,reload]=useLoad<any[]>('bank-details',[]);const [adding,A]=useState(false);
+ const [banks,,reload]=useLoad<any>('bank-details',[]);const [adding,A]=useState(false);
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.value});
  const first=f.name.trim().toLowerCase();
- const list=(banks||[]).filter(b=>!b.archived||b.id===f.beneficiary).sort((a,b)=>Number(String(b.employee_name||b.name).toLowerCase()===first)-Number(String(a.employee_name||a.name).toLowerCase()===first));
+ const list=(banks?.items||[]).filter((b:any)=>!b.archived||b.id===f.beneficiary).sort((a,b)=>Number(String(b.employee_name||b.name).toLowerCase()===first)-Number(String(a.employee_name||a.name).toLowerCase()===first));
  return <div className="wf-ask wf-staff"><h3>{s.id?`Change ${s.name}`:'Add a person who gets fooding'}</h3>
   <div className="fields four"><L label="Name"><input value={f.name} onChange={set('name')}/></L><L label="ULB / place"><input value={f.ulb} onChange={set('ulb')}/></L><L label="Unit"><input value={f.unit} onChange={set('unit')} placeholder="Company or unit"/></L><L label="Coordinator"><select value={f.pcs} onChange={set('pcs')}><option value="">Select…</option>{coordinators.map((c:any)=><option key={c.id} value={c.id}>{c.name}</option>)}</select></L>
    {MEALS.map(([k,label])=><L key={k} label={`${label} rate ₹ (0 if not given)`}><input inputMode="decimal" value={f[k]} onChange={set(k)}/></L>)}<L label="Phone"><input value={f.phone} onChange={set('phone')}/></L></div>

@@ -1,8 +1,8 @@
 """Bill photos sent by field supervisors (WhatsApp photos of tickets, receipts, app screenshots).
 
-The accountant uploads the photos for a supervisor. FieldLedger reads each photo with the local OCR
-(Tesseract) and suggests a date, category and amount where the print is clear. Clear receipts can populate a draft. Ambiguous receipts wait for Accounts.
-Handwritten slips and Marathi/Hindi print are usually not readable; then the accountant types the figures.
+The accountant uploads the photos for a supervisor. FieldLedger reads each photo on this computer (photo_reader.py, or
+Tesseract where that is not installed) and suggests a date, category and amount. Clear receipts can populate a draft.
+Everything else, and every handwritten slip, waits for Accounts, who check it with the photo.
 """
 import hashlib
 from functools import lru_cache
@@ -42,10 +42,10 @@ _CATS = [
     ("Courier", r"parcel|courier|luggage|transport|lr no|delivery receipt"),
     ("Porter & labour", r"\bhama|loading|unloading|labour|porter|8ft|1ton|tempo|trip details"),
     ("Auto", r"auto ride|\bauto\b|rickshaw|rapido|bajaj re"),
-    ("Travelling", r"ticket|journey|railway|metro|fare|cidco|uts|msrtc|bus|\bkm\b|cab|uber|ola"),
+    ("Travelling", r"ticket|journey|railway|metro|fare|cidco|uts|msrtc|म\.? ?रा\.? ?मा\.? ?प|bus|\bkm\b|cab|uber|ola"),
     ("Xerox", r"xerox|print ?out|photocopy|zerox|झेरॉक्स|फोटोकॉपी"),
     ("Stationery", r"stationery|stationary|\bpens?\b|\bfiles?\b"),
-    ("Water bottle", r"water|bisleri|पाणी|pani"),
+    ("Water bottle", r"water|bisleri|पाणी|पानी|pani"),
     ("Fooding", r"meal|food|thali|restaurant|hotel bill|lunch|dinner|\btea\b"),
     ("Mobile recharge", r"recharge|prepaid"),
 ]
@@ -57,6 +57,9 @@ _RAIL = r"996411|indian ?railway|ordinary journey|journey should comm"
 _METRO = r"ticket number|ticket type|do not fold the qr"
 _EACH_TICKET = (r"9964.?11", r"equipment ?id", r"valid ?upto", r"ticket ?number", r"ticket ?type")
 _TICKETS = r"\[(\d) tickets in this photo(?:: ([\d.+ ]+))?\]"
+
+
+_BEST = r"(?m)^\[Read from the photo: date (\S+), amount (\S+), for (.+)\]$"
 
 
 def _is_ticket(low):
@@ -95,6 +98,17 @@ def guess(text, uploaded_on=""):
     if re.search(r"expenses? period|name & contact|name of the project co", low):
         # A whole filled-in expense form, not a single bill: it is typed in with "Enter bill".
         return dict(date="", category="", amount="", whole_sheet=True)
+    best = re.search(_BEST, t)
+    if best:
+        # Two readings of the photo that do not disagree (photo_reader.py). Always checked with the photo by Accounts.
+        date, amount, category = ("" if x == "?" else x for x in best.groups())
+        out = dict(date=date, category=category, amount=amount)
+        many = re.search(_TICKETS, low)
+        if many:
+            out.update(review_amount=True, tickets=int(many[1]))
+        elif not _is_ticket(low) and amount:
+            out["review_amount"] = True
+        return out
     if _is_ticket(low):
         return _ticket_guess(low)
     category = next((c for c, pat in _CATS if re.search(pat, low)), "")
@@ -143,7 +157,7 @@ _NUM = r"(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{1,6}(?:\.\d{1,2})?)"
 # Labels in the order they are trusted: a printed total beats a fare, which beats any "amount" or "rs".
 _TOTALS = [r"grand\s*total",
            r"net\s*(?:amount|payable|total)|total\s*(?:amount|payable|paid|fare|rs|inr)|amount\s*paid|bill\s*amount",
-           r"\btotal\b|trip\s*fare|\bfare\b"]
+           r"\btotal\b|trip\s*fare|\bfare\b|रोख|एकूण|एकुण"]
 _WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
                                      "fifteen sixteen seventeen eighteen nineteen".split())}
 _WORDS.update({w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if i >= 2})
@@ -249,7 +263,7 @@ def _without_lines(im):
 
 # Many printed bills put "Payment Mode : Cash" at the start of the total's own line.
 _PAID_BY = r"(?:[\"'“”]?(?:payment\s+mode|mode\s+of\s+payment|paid\s+(?:by|in))\s*[:\-]*\s*(?:cash|card|online)\b[\s|,:]*)?"
-_TOTAL_LINE = r"(?im)^[\s|]*" + _PAID_BY + r"(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$])?\s*" + _NUM + r"[ |/-]*$"
+_TOTAL_LINE = r"(?im)^[\s|]*" + _PAID_BY + r"(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$~])?\s*" + _NUM + r"[ |/-]*$"
 
 
 def plain_text(raw):
@@ -332,6 +346,33 @@ def _ticket_text(im, text):
 
 
 def _ocr(raw, ext):
+    """The better reader first. Tesseract is the backup, and the second opinion before a bill is added by itself."""
+    import photo_reader
+    if ext != ".pdf" and photo_reader.available():
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(io.BytesIO(raw)) as im:
+                text = photo_reader.read(ImageOps.exif_transpose(im))
+        except Exception:
+            return _tesseract(raw, ext)
+        g = guess(text)
+        if re.search(r"(?i)\b(?:wages?|expenses?)\s+sheet\b|\bwork\s+period\b", text):
+            return _tesseract(raw, ext)  # Our own printed sheets: their reading is built on Tesseract's lines.
+        if g.get("whole_sheet") or _is_ticket(text.lower()):
+            return text
+        if re.search(r"xerox\s+cent(?:re|er)", text, re.I) or (
+                all(g[k] for k in ("date", "category", "amount")) and re.search(_TOTAL_LINE, text)):
+            other = _tesseract(raw, ext)
+            o = guess(other)
+            same = all(not g[k] or g[k] == o[k] for k in ("date", "category")) and (
+                not g["amount"] or not o["amount"] or float(g["amount"]) == float(o["amount"]))
+            if same and (_clear(other, o) or re.search(r"xerox\s+cent(?:re|er)", other, re.I)):
+                return other
+        return text
+    return _tesseract(raw, ext)
+
+
+def _tesseract(raw, ext):
     text = _read(raw, ext)
     if ext != ".pdf" and _is_ticket(text.lower()):
         try:
@@ -363,8 +404,9 @@ def _read(raw, ext):
         from PIL import Image
         import intake
         if ext == ".pdf":
+            from contextlib import closing
             import pypdfium2 as pdfium
-            with pdfium.PdfDocument(raw) as pdf:
+            with closing(pdfium.PdfDocument(raw)) as pdf:
                 return intake.ocr(pdf[0].render(scale=1.6).to_pil())
         with Image.open(io.BytesIO(raw)) as im:
             im.load()
@@ -546,6 +588,10 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
             return dict(id=bid, duplicate=False, added=added)
         finally:
             db.execute("RELEASE auto_receipt")
+    if re.search(_BEST, text) and not g.get("whole_sheet") and reason == "Check the suggested amount against the receipt total.":
+        reason = "Check receipt details."
+        if all(g.get(k) for k in ("date", "category", "amount")):
+            reason = "Read from the photo. Check the date and amount with it, then press Add to sheet."
     if g.get("tickets"):
         reason = f"This photo shows {g['tickets']} tickets. " + (
             "The amount is for all of them together. Check it with the photo." if g["amount"] else "Enter the total of all the tickets.")

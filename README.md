@@ -155,6 +155,8 @@ FieldLedger uses a separate CPU OCR environment so the optional model dependenci
     .\.venv\Scripts\python.exe -m venv .venv-ocr
     .\.venv-ocr\Scripts\python.exe -m pip install -r requirements-ocr.txt
 
+Bill photos and hand-filled expense sheets use a separate free reader with Marathi and Hindi (`photo_reader.py`). Set it up once with the three lines in `requirements-reader.txt`. It reads each photo twice at two sizes and offers a date or an amount only when the readings do not disagree. Without it, or when it fails, Tesseract is used. It never adds a bill by itself.
+
 The first PaddleOCR run downloads the English recognition and mobile detection models. Photos and rendered PDF pages are processed locally. In automatic mode a failed Paddle run falls back to Tesseract. Set FIELDLEDGER_OCR_ENGINE to paddle or tesseract to select an engine explicitly before starting the server. In Uploaded files, open a processed photo and expand the unclear text list to highlight a reading on the original. Recognition scores help locate ambiguous text; the auditor still confirms the amount and column.
 
 After installing the application requirements and Chrome, run npm ci, npm run build, and npm run test:browser. The browser tests launch a disposable workspace on port 18784 and run axe on the signed-in dashboard and claim analytics. Run node browser-tests/devtools-smoke.cjs to verify the live workspace on port 8784 with an isolated Chrome DevTools MCP profile. npm run devtools starts the MCP server over standard input/output.

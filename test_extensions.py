@@ -16,6 +16,7 @@ from decimal import Decimal
 sandbox = tempfile.TemporaryDirectory(prefix="fieldledger-ext-tests-")
 os.environ["FIELDLEDGER_DATA"] = sandbox.name
 os.environ["SCANIFY_BACKOFF"] = "0"
+os.environ["FIELDLEDGER_OCR_ENGINE"] = "tesseract"
 os.environ.pop("SCANIFY_TOKEN", None)
 
 import httpx
@@ -1529,6 +1530,13 @@ class SupervisorExpenses(Base):
         s2 = self.ok(self.acct.get(f"/api/supervisor-expenses/{second}"))
         self.ok(self.acct.post(f"/api/supervisor-expenses/{second}", json=dict(version=s2["version"], reason="amount", lines=[dict(s2["lines"][0], amounts={"Hotel / Lodge": "450"})])))
         self.assertTrue(self.ok(self.acct.get(f"/api/supervisor-expenses/{second}"))["lines"][0]["details"]["bill_pending"])
+        # A rejected sheet stays in the list, but its figures are left out of the statement's totals.
+        before = self.ok(self.acct.get(f"/api/supervisor-expenses/statement/{sup}"))
+        self.ok(self.sig.post(f"/api/supervisor-expenses/{second}/action", json=dict(action="Reject", note="Entered twice")))
+        after = self.ok(self.acct.get(f"/api/supervisor-expenses/statement/{sup}"))
+        self.assertEqual(float(before["breakdown"]["total"]) - float(after["breakdown"]["total"]), 450)
+        self.assertEqual(len(after["sheets"]), len(before["sheets"]))
+        self.assertEqual(after["totals"]["to_pay"], before["totals"]["to_pay"])
 
     def test_cancel_pay_now_line_photo_and_paid_excel_by_mode(self):
         mk = lambda sup, a, b, lines: self.ok(self.acct.post("/api/supervisor-expenses", json=dict(
@@ -2081,6 +2089,104 @@ class ProcessSheetDec2026(Base):
         self.ok(self.acct.post(f"{url}/{sid}/action",json=dict(action="Submit")))
         self.assertNotIn("added",self.ok(send(clear.replace("11-2025","10-2025"),owner=owner)))
 
+    def test_photo_reader_picks_only_what_both_readings_agree_on(self):
+        import photo_reader as pr
+        import supervisor_bills as sb
+        def block(text, x, y, wide=80, high=20):
+            return dict(text=text, score=.9, box=[[x, y], [x + wide, y], [x + wide, y + high], [x, y + high]])
+        def photo(*lines):
+            return [block(t, 100 + 200 * i, 50 + 40 * n) for n, line in enumerate(lines) for i, t in enumerate(line)]
+        when = date.today().replace(day=1)
+        d, m, y = f"{when:%d}", f"{when:%m}", f"{when:%y}"
+        def best(*passes):
+            return sb.guess(pr.reading([photo(*p) for p in passes]))
+        slip = lambda day, price: [[day], ["Hamali", price], ["34 boxes"], [price]]
+        got = best(slip(f"{d}/{m}/{y}", "800"), slip(f"{d}|{m}|{y}", "800"))
+        self.assertEqual((got["date"], got["category"], got["amount"]), (when.isoformat(), "Porter & labour", "800"))
+        self.assertTrue(got["review_amount"])
+        # A slash written by hand and read as 1, and a Marathi 50.
+        got = best([[f"{d}1{m}1{y}"], ["पानी", "yoπ"], ["Yoh"]])
+        self.assertEqual((got["date"], got["category"], got["amount"]), (when.isoformat(), "Water bottle", "50"))
+        # The two readings disagree, so nothing is offered.
+        got = best(slip(f"{d}/{m}/{y}", "800"), slip(f"{d}/{m}/{y}", "300"))
+        self.assertEqual(got["amount"], "")
+        # Two dates: two slips in one photo.
+        got = best([[f"{d}/{m}/{y}"], ["Water", "50"], [f"15/01/{y}"], ["Water", "50"]])
+        self.assertEqual((got["date"], got["amount"]), ("", ""))
+        bus = best([["म.रा.मा.प.म"], [f"0013451{d}/{m}/{y} 17:09"], ["फुल 1x2५५.००"], ["रोख = ३ २५५.००"]])
+        self.assertEqual((bus["date"], bus["category"], bus["amount"]), (when.isoformat(), "Travelling", "255.00"))
+
+    def test_photo_reader_older_expense_sheet(self):
+        import photo_reader as pr
+        def block(text, x, y):
+            return dict(text=text, score=.9, box=[[x - 20, y - 8], [x + 20, y - 8], [x + 20, y + 8], [x - 20, y + 8]])
+        heads = dict(Petrol=300, Xerox=350, Travelling=400, Bottle=450, Courier=500, Auto=550, Accessories=600)
+        def sheet(second_auto):
+            b = [block(t, x, 100) for t, x in heads.items()]
+            b += [block("26-10-26", 100, 150), block("27-10-26", 100, 200), block("TOTAL", 180, 300)]
+            b += [block("300", 400, 150), block("1149", 400, 200), block("1449", 400, 300)]
+            b += [block("50", 550, 142), block("80", 550, 158), block(second_auto, 550, 200), block("170", 550, 300)]
+            return b + [block("230", 600, 150), block("290", 600, 200), block("580", 600, 300)]
+        found = pr._form([sheet("4o"), sheet("90")], "2026-10-26", "2026-10-31")
+        rows = {(r["date"][-2:], r["category"]): (r["amount"], r["agrees"]) for r in found["rows"]}
+        self.assertEqual(rows, {("26", "Travelling"): ("300", True), ("27", "Travelling"): ("1149", True),
+                                ("26", "Auto"): ("130", True), ("27", "Auto"): ("40", True),
+                                ("26", "Room accessories"): ("230", False), ("27", "Room accessories"): ("290", False)})
+        self.assertIsNone(pr._form([[block("Water", 100, 100)]], "2026-10-26", "2026-10-31"))
+
+    def test_wage_sheet_photo_goes_to_the_comparison(self):
+        import photo_reader as pr
+        def block(text, x, y):
+            return dict(text=text, score=.9, box=[[x - 25, y - 10], [x + 25, y - 10], [x + 25, y + 10], [x - 25, y + 10]])
+        def sheet(second="77", total="140"):
+            b = [block("ULB :", 60, 40), block("Demo Town", 200, 40), block("14/12/26 to 16/12/26", 200, 70), block("Name of worker", 100, 120)]
+            b += [block(t, 300 + 80 * i, 120) for i, t in enumerate(["14/12", "15/12", "16/12", "Total"])]
+            b += [block("Worker One", 100, 160), block("63", 300, 160), block(second, 380, 160), block("-", 460, 160), block(total, 540, 160)]
+            b += [block("Worker", 80, 200), block("Two", 140, 200), block("10", 300, 200), block("2o", 380, 200), block("5", 460, 200), block("40", 540, 200)]
+            return b + [block("Total", 100, 240), block("73", 300, 240), block("180", 540, 240)]
+        got = pr._wage([sheet("71"), sheet("77")], "", "")
+        self.assertEqual((got["ulb"], got["start"], got["end"]), ("Demo Town", "2026-12-14", "2026-12-16"))
+        self.assertEqual([(w["name"], list(w["days"].values()), w["agrees"]) for w in got["workers"]],
+                         [("Worker One", ["63", "77"], True), ("Worker Two", ["10", "20", "5"], False)])
+        self.assertIsNone(pr._wage([[block("Water", 100, 100)]], "2026-12-14", "2026-12-16"))
+        # The photo a supervisor sent opens with who sent it, and its counts go into the wage sheet.
+        import field_links as fl
+        import supervisor_expenses as se
+        from database import transaction
+        sid = self._sheet("Wage photo fixture", "2026-10-01", "2026-10-10")
+        owner = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["supervisor"]
+        with transaction() as db:
+            me = dict(db.execute("SELECT * FROM person WHERE role='Accounts'").fetchone())
+            form = fl.send_paper(db, me, se._supervisor(db, owner), dict(kind="wage", period_start="2026-12-14", period_end="2026-12-16", ulb="Demo Town"), "WhatsApp.jpg", b"not a real photo")["id"]
+            doc = db.execute("SELECT doc FROM fs_form WHERE id=?", (form,)).fetchone()[0]
+            db.execute("UPDATE document SET status='Ready for review',result=? WHERE id=?", (json.dumps(dict(method="Local OCR", text="", wage=got)), doc))
+        read = self.ok(self.acct.get(f"/api/wages/field-source?doc={doc}"))
+        self.assertEqual([(r["identity"], r["total_plates"]) for r in read["records"]], [("Worker One", "140"), ("Worker Two", "35")])
+        self.assertIn("Worker Two: the days add up to 35 but the sheet says 40", read["warnings"][1])
+        view = self.ok(self.acct.get(f"/api/documents/{doc}/review"))
+        self.assertEqual((view["meta"]["sender"], view["meta"]["doc_type"], view["meta"]["ulb"], view["meta"]["source_channel"]),
+                         ("Wage photo fixture", "Wage sheet", "Demo Town", "WhatsApp Business"))
+        self.ok(self.acct.post(f"/api/documents/{doc}/review", json=dict(view["meta"], action="Verify")))
+        self.assertEqual(next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == form)["plates_read"], "175")
+
+    def test_qr_read_from_a_poor_photo(self):
+        import zxingcpp
+        from PIL import Image, ImageFilter
+        import qr_inbox
+        code = Image.fromarray(zxingcpp.write_barcode(zxingcpp.BarcodeFormat.QRCode,
+            "upi://pay?pa=test@demo&pn=Sample%20Shop&am=40.00&cu=INR&tn=sample")).convert("L").resize((420, 420))
+        page = Image.new("L", (900, 1200), 225)
+        page.paste(code, (240, 380))
+        def read(im):
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=60)
+            return qr_inbox.read_image(buf.getvalue())[1:4]
+        good = ("Sample Shop", "test@demo", "40")
+        self.assertEqual(read(page), good)
+        self.assertEqual(read(page.filter(ImageFilter.GaussianBlur(5.5))), good)
+        self.assertEqual(read(page.point(lambda v: 200 + int(v * .08))), good)
+        self.assertEqual(read(Image.new("L", (900, 1200), 225)), ("", "", ""))
+
     def test_qr_inbox_confirm_and_reconcile(self):
         import zxingcpp
         from PIL import Image
@@ -2252,7 +2358,22 @@ class ProcessSheetDec2026(Base):
         self.assertEqual((note["status"], note["stage"], st["open_remarks"]), ("Note", "First check", 0))
         self.assertFalse(any(i["type"] == "remark" and i["remark"] == nid for i in self.ok(self.sig.get("/api/review/notices"))["items"]))
         self.assertEqual(self.acct.post(f"/api/review/remarks/{nid}/close", json={}).status_code, 400)
+        # A bill is corrected in the expense lines while checking; the check itself stays open.
+        lines, sheet = f"/api/review/expense/{sid}/lines", self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
+        line = sheet["lines"][0]
+        head, was = next(iter(line["amounts"].items()))
+        fix = lambda amount, cut, version: dict(version=version, edits={str(line["id"]): dict(description="Read again", amounts=dict(line["amounts"], **{head: amount}), cuts={head: cut} if cut else {})})
+        self.assertEqual(self.acct.post(lines, json=fix("5", "6", sheet["version"])).status_code, 400, "A deduction cannot be more than the bill")
+        self.assertEqual(self.ok(self.acct.post(lines, json=fix("5", "1", sheet["version"])))["changed"], 1)
+        self.assertEqual(self.acct.post(lines, json=fix("7", "", sheet["version"])).status_code, 400, "An old copy of the sheet cannot overwrite")
+        after = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
+        now_line = next(x for x in after["lines"] if x["id"] == line["id"])
+        self.assertEqual((Decimal(now_line["amounts"][head]), now_line["details"]["cuts"][head], now_line["description"]), (Decimal(5), "1", "Read again"))
+        self.assertEqual(self.ok(self.acct.get(f"/api/review/expense/{sid}"))["stage"], "First check")
+        back = dict(version=after["version"], edits={str(line["id"]): dict(description=line["description"], amounts=line["amounts"], cuts=line["details"].get("cuts", {}))})
+        self.ok(self.acct.post(lines, json=back))
         self.ok(self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="First check", note="bills seen")))
+        self.assertEqual(self.acct.post(lines, json=dict(back, version=after["version"] + 1)).status_code, 400, "The first checker cannot edit at the second check")
         r = self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="Second check"))
         self.assertIn("someone other", r.json()["detail"], "The first checker cannot do the second check")
         self.ok(self.sig.post(f"/api/review/expense/{sid}/step", json=dict(stage="Second check")))
@@ -2765,6 +2886,9 @@ class SupervisorLinks(Base):
         self.assertIn("added to draft", send(230, room), "How it was paid is printed before the total")
         self.assertIn("check in Bill photos", send(100, room.replace("Cash", "UPI").replace("21/03", "20/03")))
         self.assertIn("check in Bill photos", send(140, room.replace("Cash", "Cash Advance").replace("21/03", "19/03")))
+        slip = "CASH RECEIPT\nDate: 18/03/2026\nXerox / Photocopy ik 20.00 20.00\nTotal Amount ~20.00\n"
+        self.assertIn("added to draft", send(200, slip), "The rupee sign was read as ~")
+        self.assertIn("check in Bill photos", send(120, slip.replace("~20.00", "~720.00").replace("18/03", "17/03")), "The total must still fit the prices")
 
     def test_whatsapp_photos_without_words_are_told_apart(self):
         import field_interakt as wa

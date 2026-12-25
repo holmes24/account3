@@ -600,7 +600,7 @@ def _read_sheet(raw):
         cells = ["" if v is None else v for v in row]
         if head is None:
             names = [str(c).strip().upper() for c in cells]
-            require("PAYEE ID" not in names, "This is a wages bank payment sheet. Upload it under Wages > Paid wages.")
+            require("PAYEE ID" not in names, "This is a wages bank payment sheet. Upload it under Wages > Pay wages.")
             if "SHEET ID" in names:
                 head = names
             continue

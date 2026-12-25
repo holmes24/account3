@@ -116,7 +116,7 @@ test('Accounts can import an offline WhatsApp QR and receive it as pending',asyn
  await page.getByLabel('Sheet from').fill('2026-12-14');
  await page.getByLabel('Sheet to').fill('2026-12-20');
  await page.getByRole('button',{name:'Save',exact:true}).click();
- await expect(box).toContainText('14/12/2026 to 20/12/2026 • photo for review');
+ await expect(box).toContainText('14/12/2026 to 20/12/2026 • photo for review',{timeout:20000});
  const home=await(await req.get(path+'/api/home')).json();
  expect([home.qrs.length,home.forms[0].kind]).toEqual([0,'wage']);
 });

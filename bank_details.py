@@ -532,7 +532,7 @@ def _write(title, subtitle, groups, paid_from, remark, period):
     sheet["A1"].font = Font(bold=True, size=14)
     sheet.append([subtitle])
     sheet.append(["Work details on the left, bank details on the right. After paying, fill PAID ON (yellow), "
-                  "then upload this file in Wages > Paid wages to mark the rows paid. Do not change PAYEE ID."])
+                  "then upload this file in Wages > Pay wages to mark the rows paid. Do not change PAYEE ID."])
     sheet.append([])
     sheet.append(HEAD)
     top = sheet.max_row

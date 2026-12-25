@@ -598,7 +598,7 @@ def statement(db, u, supervisor):
         if q["paid"] is not None:
             for key in ("paid", "available"):
                 q[key] = qr_inbox.rupees(q[key])
-    breakdown = {k: fmt(sum((_d(x[k]) for x in sheets), Decimal(0)))
+    breakdown = {k: fmt(sum((_d(x[k]) for x in sheets if x["status"] != "Rejected"), Decimal(0)))
                  for k in ("total", "deductions", "company_paid", "advance", "held", "released", "old_balance")}
     given = sum((_d(a["amount"]) for a in advs if not a["cancelled"]), Decimal(0))
     returned = sum((_d(a["recovered"]) for a in advs if not a["cancelled"]), Decimal(0))

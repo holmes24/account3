@@ -1,8 +1,8 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {Download,FileText} from 'lucide-react';
 import {api,Modal,sum} from './lib';
 import {PolicyEditor,BLANK,describePolicy} from './policy-editor';
-import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp} from './workbench';
+import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp,SAY} from './workbench';
 import {AUDIT_TYPES,ENTITY,recordLabel,plainDetail,eventText} from './plain';
 
 // ---------------- Rate master ----------------
@@ -13,11 +13,10 @@ export function RateMaster({user}:any){
  const sign=user?.role==='Signatory';
  if(err)return <ErrorText e={err}/>;if(!data)return <p className="muted">Loading…</p>;
  const loadSamples=<Busy label="Load the sample rules" run={async()=>{await api('policies',{load_reference:true});load()}}/>;
- return <div className="wb-grid"><Section title="Expense rules" sub="These rules check every claim: the auto distance chart, petrol per km, room accessories, water and fooding rates. A rule is used from its start date once a Signatory approves it. When values change, the old version stays on record for earlier dates."
+ return <div className="wb-grid"><Section title="Expense rules" sub="Click a rule to see or change it." how={<>Expenses above a limit are marked for you to check. Nothing is cut by itself. A new limit is used from its start date, once a Signatory approves it. Earlier dates keep the old limit.</>}
   actions={<>{data.policies.length>0&&<Busy cls="soft" label="Add missing sample rules" run={async()=>{await api('policies',{load_reference:true});load()}}/>}<button className="primary" onClick={()=>A(true)}>Add a rule</button></>}>
   {data.policies.length?<DataTable rows={data.policies} onRow={r=>O(r)} cols={[{key:'label',label:'Rule'},{key:'params',label:'Values',render:describePolicy},{key:'effective_from',label:'Starts',date:true},{key:'effective_to',label:'Ends',date:true},{key:'status',label:'Status',render:r=><><RuleStatus s={r.status}/>{r.requires_authorization?<small className="block warn">Needs special approval each time</small>:null}</>},{key:'confirmed_name',label:'Approved by'}]}/>
    :<div className="empty"><strong>No expense rules yet</strong><p>Load the sample rules from your documents (auto chart from 1 Jan 2026, petrol ₹2.12 per km, room accessories list and others). You can change any value afterwards.</p>{loadSamples}</div>}
-  <Note>Click a rule to see or change its values. Rules awaiting approval are already used to flag supervisor expenses, marked as provisional; they never reduce a payment until approved.</Note>
  </Section>
  {open&&<RuleDialog p={open} sign={sign} close={()=>O(null)} done={()=>{O(null);load()}}/>}
  {adding&&<NewRule codes={data.codes} close={()=>A(false)} done={()=>{A(false);load()}}/>}
@@ -55,10 +54,10 @@ function Decide({p,retire=false,done}:any){const [d,D]=useState(retire?'':(p.eff
 // ---------------- Audit log ----------------
 export function AuditLog(){
  const [q,Q]=useState({entity:'',start:'',end:'',search:''});const [data,err,load]=useLoad<any[]>('audit?'+new URLSearchParams(q),[JSON.stringify(q)]);
- return <Section title="Who did what" sub="Every financial action is recorded with the person and time. Entries cannot be edited." actions={<a className="soft small" href={'/api/reports/audit-exceptions?format=xlsx&start='+q.start+'&end='+q.end}><Download size={14}/>Exceptions to Excel</a>}>
-  <div className="fields four"><L label="Record type"><select value={q.entity} onChange={e=>Q({...q,entity:e.target.value})}><option value="">All</option>{AUDIT_TYPES.map(x=><option key={x} value={x}>{ENTITY[x]||x}</option>)}</select></L>
-  <L label="From"><input type="date" value={q.start} onChange={e=>Q({...q,start:e.target.value})}/></L><L label="To"><input type="date" value={q.end} onChange={e=>Q({...q,end:e.target.value})}/></L><L label="Contains"><input value={q.search} onChange={e=>Q({...q,search:e.target.value})}/></L></div>
-  <ErrorText e={err}/><DataTable search={false} rows={data||[]} cols={[{key:'time',label:'Time',render:r=>stamp(r.time)},{key:'actor',label:'By'},{key:'event',label:'Action',render:r=>eventText(r.event)},{key:'entity',label:'Record',render:r=>recordLabel(r.entity,r.entity_id)},{key:'detail',label:'Detail',render:r=><span className="wrapcell">{plainDetail(r.detail)}</span>}]}/></Section>
+ return <Section title="All changes" sub="Nobody can edit this list." actions={<a className="soft small" href={'/api/reports/audit-exceptions?format=xlsx&start='+q.start+'&end='+q.end}><Download size={14}/>Download exceptions</a>}>
+  <div className="filterbar"><L label="Record type"><select value={q.entity} onChange={e=>Q({...q,entity:e.target.value})}><option value="">All</option>{AUDIT_TYPES.map(x=><option key={x} value={x}>{ENTITY[x]||x}</option>)}</select></L>
+  <L label="From"><input type="date" value={q.start} onChange={e=>Q({...q,start:e.target.value})}/></L><L label="To"><input type="date" value={q.end} onChange={e=>Q({...q,end:e.target.value})}/></L><L label="Search"><input value={q.search} onChange={e=>Q({...q,search:e.target.value})}/></L></div>
+  <ErrorText e={err}/><DataTable key={JSON.stringify(q)} search={false} pageSize={30} rows={data||[]} cols={[{key:'time',label:'When',render:r=><span className="nowrap">{stamp(r.time)}</span>},{key:'actor',label:'Who'},{key:'event',label:'What',render:r=>eventText(r.event)},{key:'entity',label:'Record',render:r=>recordLabel(r.entity,r.entity_id)},{key:'detail',label:'Detail',render:r=><span className="wrapcell">{plainDetail(r.event==='QR payment confirmed'&&/^\d+$/.test(r.detail)?r.detail+'.00':r.detail)}</span>}]}/></Section>
 }
 
 // ---------------- Report centre ----------------
@@ -77,22 +76,22 @@ export function ReportCenter({s}:any){
  };
  const qs=new URLSearchParams(Object.entries(f).filter(([k,v])=>v&&supports[k==='start'||k==='end'?'dates':k])).toString();
  const ulbs=[...new Set([...(s.people||[]).map(p=>p.ulb),...(s.claims||[]).map(c=>c.ulb)].filter(Boolean))];
- return <div className="wb-grid"><Section title="Reports to download" sub="Reports reflect saved data and recorded approval and payment status. An exported document is never marked paid unless a payment is recorded.">
+ return <div className="wb-grid"><Section title="Reports to download" sub="Choose a report, set the dates, then press Excel or PDF below.">
   <div className="reportnav">{Object.entries(groups).map(([g,xs]:any)=><div key={g}><small>{g}</small>{xs.map(x=><button key={x} className={name===x?'active':''} onClick={()=>{N(x);F({...f,person:'',pcs:'',status:''})}}>{reportNames[x]}</button>)}</div>)}</div>
   <div className="fields six">
   {supports.ulb&&<L label="ULB"><input list="admin-ulbs" placeholder="Type or select a ULB" value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}/><datalist id="admin-ulbs">{ulbs.map((name:string)=><option key={name} value={name}/>)}</datalist></L>}
   {supports.person&&<><L label="Employee"><select value={f.person} onChange={e=>F({...f,person:e.target.value})}><option value="">All</option>{(s.people||[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L></>}
   {supports.pcs&&<><L label="Coordinator"><select value={f.pcs} onChange={e=>F({...f,pcs:e.target.value})}><option value="">All</option>{(s.people||[]).filter(p=>p.role==='PCS').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L></>}
   {supports.dates&&<><L label="From"><input type="date" value={f.start} onChange={e=>F({...f,start:e.target.value})}/></L><L label="To"><input type="date" value={f.end} onChange={e=>F({...f,end:e.target.value})}/></L></>}
-  {supports.status&&<><L label="Status"><input value={f.status} onChange={e=>F({...f,status:e.target.value})} placeholder="e.g. Approved"/></L></>}
+  {supports.status&&<><L label="Status">{claims.includes(name)?<input value={f.status} onChange={e=>F({...f,status:e.target.value})} placeholder="e.g. Approved"/>:<select value={f.status} onChange={e=>F({...f,status:e.target.value})}><option value="">All</option>{['Draft','Submitted','Coordinator confirmed','Approved','Rejected','Revised'].map(x=><option key={x} value={x}>{SAY[x]||x}</option>)}</select>}</L></>}
   </div>
   <button className="soft small" onClick={()=>F({ulb:'',person:'',pcs:'',start:'',end:'',status:''})}>Clear filters</button>
   {expenses.includes(name)&&<p className="muted">Dates apply to expense lines. Status applies to {name==='deduction-report'?'deductions':'claims'}.</p>}
-  {name==='advance-reconciliation'&&<p className="muted">Filter by issue date. Outstanding includes pending adjustments on unapproved sheets. Only unassigned amounts are available to adjust. Returns and approved settlements reduce the balance. Check the QR register before returning an advance.</p>}
-  {name==='payment-comparison'&&<p className="muted">Compare recorded payments with the immediately preceding period of equal length. Defaults to the past 30 days.</p>}
-  {name==='open-balances'&&<p className="muted">Current amounts on approved claims, supervisor sheets, direct wages and back-dated plates. Dates select overlapping work periods or the date plates were added. Applied includes payments and claim allocations. Review advances separately.</p>}
-  {name==='payment-checks'&&<p className="muted">All dates and ULBs. Compare references across the payment register, direct wages, supervisor expenses, back-dated plates and merchant QRs. QR dates are expense dates. Verify the transfer before correcting a record. Shared references can be legitimate.</p>}
-  {name==='recorded-payments'&&<p className="muted">By payment date across the payment register, wages, back-dated plates and supervisor expense sheets. Excludes reversals and employee-paid evidence.</p>}
+  {name==='advance-reconciliation'&&<p className="muted">Dates are the day the advance was given. An advance stays outstanding until the sheet that uses it is approved, or the money is returned.</p>}
+  {name==='payment-comparison'&&<p className="muted">These dates compared with the same number of days before them. Without dates: the last 30 days.</p>}
+  {name==='open-balances'&&<p className="muted">What is still to pay today on everything approved. Dates are the work dates. Advances are in their own report.</p>}
+  {name==='payment-checks'&&<p className="muted">The same UTR used on more than one payment, for all dates and ULBs. One bulk transfer can rightly have the same UTR on many rows.</p>}
+  {name==='recorded-payments'&&<p className="muted">All payments by payment date. Cancelled payments are left out.</p>}
  </Section>
  <ReportResults key={name+'?'+qs} name={name} qs={qs}/></div>
 }
@@ -107,8 +106,8 @@ function ReportResults({name,qs}:{name:string,qs:string}){
   name==='recorded-payments'?columnTotal(7)+' recorded':
   name==='open-balances'?columnTotal(8)+' payable · '+columnTotal(9)+' to recover':'';
 
- return  <Section title={data.title} sub={data.rows.length+" rows"+(summary?" · "+summary:"")+" · Exports include all filtered rows, regardless of table search."} actions={<><a className="soft small" href={`/api/reports/${name}?format=xlsx&${qs}`}><Download size={14}/>Excel</a><a className="soft small" href={`/api/reports/${name}?format=pdf&${qs}`}><FileText size={14}/>PDF</a></>}>
-  <DataTable rows={data.rows.map((r,i)=>Object.fromEntries([['id',i],...r.map((v,j)=>[String(j),v])]))} cols={data.headers.map((h,j)=>({key:String(j),label:h,num:/wage|amount|claimed|approved|deduct|payable|applied|recovery|outstanding|^settled$|^change$|^pending$|^unassigned$|^returned$|allocated|paid|balance|hold|total|plate|workers|₹/i.test(h)&&data.rows.length>0&&data.rows.every(r=>r[j]===null||r[j]===''||!isNaN(Number(r[j]))),render:(r:any)=>{const v=r[String(j)];if(/date|from|to|issued|due|time/i.test(h)&&/^\d{4}-\d{2}-\d{2}/.test(String(v??'')))return stamp(v);if(/wage|amount|claimed|approved|deduct|payable|applied|recovery|outstanding|^settled$|^change$|^pending$|^unassigned$|^returned$|allocated|paid|balance|hold|rate|total|₹/i.test(h)&&!/plate|count|workers|status|by$/i.test(h)&&v!==null&&v!==''&&!isNaN(Number(v)))return inr(v);return v??'—'}}))}/></Section>
+ return  <Section title={data.title} sub={data.rows.length+" rows"+(summary?" · "+summary:"")+""} actions={<><a className="soft small" href={`/api/reports/${name}?format=xlsx&${qs}`}><Download size={14}/>Excel</a><a className="soft small" href={`/api/reports/${name}?format=pdf&${qs}`}><FileText size={14}/>PDF</a></>}>
+  <DataTable rows={data.rows.map((r,i)=>Object.fromEntries([['id',i],...r.map((v,j)=>[String(j),v])]))} cols={data.headers.map((h,j)=>({key:String(j),label:h,num:/wage|amount|claimed|approved|deduct|payable|applied|recovery|outstanding|^settled$|^change$|^pending$|^unassigned$|^returned$|allocated|paid|balance|hold|total|plate|workers|₹/i.test(h)&&data.rows.length>0&&data.rows.every(r=>r[j]===null||r[j]===''||!isNaN(Number(r[j]))),render:(r:any)=>{const v=r[String(j)];if(/date|from|to|issued|due|time/i.test(h)&&/^\d{4}-\d{2}-\d{2}/.test(String(v??'')))return stamp(v);if(/wage|amount|claimed|approved|deduct|payable|applied|recovery|outstanding|^settled$|^change$|^pending$|^unassigned$|^returned$|allocated|paid|balance|hold|rate|total|₹/i.test(h)&&!/plate|count|workers|status|by$/i.test(h)&&v!==null&&v!==''&&!isNaN(Number(v)))return inr(v);return /status/i.test(h)&&SAY[v]||(v??'—')}}))}/></Section>
 }
 
 // ---------------- Registers ----------------
@@ -124,10 +123,10 @@ export function AdvanceRegister(){
 
 export function Reconciliation(){
  const [pays,e1,l1]=useLoad<any[]>('registers/payments');const [due,e2]=useLoad<any[]>('registers/payables');
- return <div className="wb-grid"><Section title="Actual payments and allocation" sub="Each company payment is matched to approved claims. Employee-paid QR screenshots are evidence only and never settle a claim." actions={<Reload load={l1}/>}>
-  <ErrorText e={e1}/><DataTable rows={pays||[]} cols={[{key:'date',label:'Date',date:true},{key:'ref',label:'Reference'},{key:'type',label:'Mode'},{key:'employee',label:'Payee'},{key:'ulb',label:'ULB'},{key:'amount',label:'Amount',money:true},{key:'allocated',label:'Allocated',money:true},{key:'unallocated',label:'Unallocated',money:true},{key:'status',label:'Allocation status',render:r=><Pill v={r.status}/>},{key:'recorded_by',label:'Recorded by'}]}/></Section>
- <Section title="Outstanding payables" sub="Claimed, approved deductions, hold, advance adjustment, company payments and the remaining balance are kept separate.">
-  <ErrorText e={e2}/><DataTable rows={due||[]} cols={[{key:'claim',label:'Claim',render:r=>'FL-'+String(r.claim).padStart(5,'0')},{key:'kind',label:'Register'},{key:'employee',label:'Employee'},{key:'ulb',label:'ULB'},{key:'claimed',label:'Claimed',money:true},{key:'approved_deductions',label:'Approved deductions',money:true},{key:'hold',label:'Hold',money:true},{key:'advance_adjusted',label:'Advance adjusted',money:true},{key:'company_paid',label:'Company paid',money:true},{key:'remaining',label:'Remaining payable',money:true},{key:'recoverable',label:'Recoverable',money:true}]}/></Section></div>
+ return <div className="wb-grid"><Section title="Company payments" sub="Which claim each payment was used for." actions={<Reload load={l1}/>}>
+  <ErrorText e={e1}/><DataTable rows={pays||[]} empty="No company payments recorded under Other payments yet." cols={[{key:'date',label:'Date',date:true},{key:'ref',label:'Reference'},{key:'type',label:'How paid'},{key:'employee',label:'Paid to'},{key:'ulb',label:'ULB'},{key:'amount',label:'Amount',money:true},{key:'allocated',label:'Used',money:true},{key:'unallocated',label:'Not used yet',money:true},{key:'status',label:'Status',render:r=><Pill v={r.status}/>},{key:'recorded_by',label:'Recorded by'}]}/></Section>
+ <Section title="Claims still to pay">
+  <ErrorText e={e2}/><DataTable rows={due||[]} empty="No claim is waiting for payment." cols={[{key:'claim',label:'Claim',render:r=>'FL-'+String(r.claim).padStart(5,'0')},{key:'kind',label:'Register'},{key:'employee',label:'Employee'},{key:'ulb',label:'ULB'},{key:'claimed',label:'Claimed',money:true},{key:'approved_deductions',label:'Cut',money:true},{key:'hold',label:'On hold',money:true},{key:'advance_adjusted',label:'Advance',money:true},{key:'company_paid',label:'Paid',money:true},{key:'remaining',label:'Still to pay',money:true},{key:'recoverable',label:'To get back',money:true}]}/></Section></div>
 }
 
 // ---------------- Dashboard metrics ----------------
@@ -137,15 +136,16 @@ export function DashboardMetrics({go,range,next,version,dates}:any){
  const path='dashboard?'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
  const [result,err,reload]=useLoad<any>(path,[version]);
  const [search,S]=useState('');
- const header=<header className="wb-head"><h2>Financial overview</h2>
+ const [open,Open]=useState(false);
+ const header=<header className="wb-head"><p className="muted">Choose dates or one ULB to see what was paid.</p>
   <form className="row gap" onSubmit={e=>{e.preventDefault();U(search.trim())}}>{dates}
    <label>ULB <input placeholder="Exact ULB name" value={search} onChange={e=>S(e.target.value)}/></label>
    <button className="soft small">Apply</button>
    {ulb&&<button type="button" className="soft small" onClick={()=>{S('');U('')}}>Clear {ulb}</button>}
   </form></header>;
  const d=result;
- if(err||!d)return <>{next(null)}<section className="panel wb-section financeOverview">{header}
-  {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading metrics…</p>}</section></>;
+ if(err||!d)return <>{next(null)}<details className="panel fold wb-section financeOverview" open={!!err||open} onToggle={e=>Open(e.currentTarget.open)}><summary><h2>Financial overview</h2> <small>by date and ULB</small></summary>{header}
+  {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading figures…</p>}</details></>;
  const target:any={documents:'Document inbox',unverified_expenses:'Expenses',pending_wage:'Wages',pending_pcs:'Approvals',pending_sign:'Approvals',approved_payable:'Payments',paid:'Payments',advances:'Advances',overdue:'Advances',unallocated:'Reconciliation',sync_failures:'Integrations'};
  const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
  const exTarget=(l:string)=>String(l||'').startsWith('wage_comparison')?'Wages':String(l||'').startsWith('payment')?'Advances':'Approvals';
@@ -154,14 +154,14 @@ export function DashboardMetrics({go,range,next,version,dates}:any){
  const biggest=Math.max(1,...d.weekly_payments.map(x=>Number(x.amount)));
  return <>{next(d)}
  {d.exceptions.length>0&&<section className="panel wb-section"><header className="wb-head"><div><h2>Problems found</h2><p className="muted">Click one to open the page where it is fixed.</p></div></header><div className="wb-body"><ul className="exlist">{d.exceptions.map((x,i)=><li key={i}><button className="linklike" onClick={()=>go(exTarget(x.link))}><Pill v={x.kind}/> {x.text}</button></li>)}</ul></div></section>}
- <section className="panel wb-section financeOverview">{header}
- <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])} title={hint[m.key]}><span>{m.key==='advances'?'Advances not settled':m.key==='paid'?'Paid':m.label}</span><strong>{inr(m.value)}</strong></button>)}</div>
  {Number(d.recovery_due)>0&&<p className="wb-note warn"><strong>{inr(d.recovery_due)} to recover separately</strong></p>}
+ <details className="panel fold wb-section financeOverview" open={open} onToggle={e=>Open(e.currentTarget.open)}><summary><h2>Financial overview</h2> <small>by date and ULB</small></summary>{header}
+ <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])} title={hint[m.key]}><span>{m.key==='advances'?'Advances not settled':m.key==='paid'?'Paid':m.label}</span><strong>{inr(m.value)}</strong></button>)}</div>
  <div className="paymentInsights">
  <section><h3>Paid, by type</h3>{d.payment_sources?.length?d.payment_sources.map(p=><div className="sourceAmount" key={p.label}><span>{p.label}</span><b>{inr(p.amount)}</b></div>):<p className="muted">No recorded payments in this selection.</p>}</section>
  <section><h3>Paid, week by week</h3>{d.weekly_payments.length?d.weekly_payments.map(w=><div className="weekAmount" key={w.week}><time dateTime={w.week}>{ddmmyyyy(w.week)}</time><span aria-hidden="true"><i style={{width:100*Number(w.amount)/biggest+'%'}}/></span><b>{inr(w.amount)}</b></div>):<p className="muted">No weekly payments in this selection.</p>}</section></div>
  <div className="panelfoot"><a className="textbtn small" href={'/api/reports/open-balances?format=xlsx&'+params}><Download size={14}/>Download open balances</a>
-  <a className="textbtn small" href={'/api/reports/recorded-payments?format=xlsx&'+params}><Download size={14}/>Download payment details</a></div></section>
+  <a className="textbtn small" href={'/api/reports/recorded-payments?format=xlsx&'+params}><Download size={14}/>Download payment details</a></div></details>
  {d.recent.length>0&&<details className="panel fold"><summary>Recent activity</summary><ul className="activity">{d.recent.map((a,i)=><li key={i}><b>{a.event}</b><small>{a.name||'System'} · {recordLabel(a.entity,a.entity_id)} · {stamp(a.time)}</small></li>)}</ul></details>}</>
 }
 
@@ -178,18 +178,40 @@ export function PolicyCheck({c,close,updated}:any){
 }
 
 // ---------------- Document intake review ----------------
-export function DocumentReview({id,people}:any){
+/** A wage sheet from a supervisor: what was read, and the one next step. */
+function WageSheetRead({id,sheet,start,open}:any){
+ const [d,err]=useLoad<any>('wages/field-source?doc='+id,[id]);
+ const days=[...new Set((d?.records||[]).flatMap((r:any)=>r.daily.map((x:any)=>x.date)))].sort() as string[];
+ const plates=(x:any)=>x?.total??(x?['h','s','l','d','m'].reduce((n,k)=>n+Number(x[k]||0),0):'—');
+ const each=(d?.records||[]).map((r:any)=>Number(r.total_plates??r.daily.reduce((n:number,x:any)=>n+Number(plates(x)),0)));
+ return <section className="docreview"><h3>Wage sheet of {sheet.supervisor}</h3><p className="muted small">{sheet.ulb||'ULB not given'} · {ddmmyyyy(sheet.start)} to {ddmmyyyy(sheet.end)}</p>
+  {!d&&!err&&<p role="status">Reading the workers and counts…</p>}
+  {err&&<Note kind="warn">{err}</Note>}
+  {d&&!d.records.length&&<Note kind="warn">The counts could not be read from this photo. You can still start the wage sheet and type them.</Note>}
+  {d?.warnings?.map((w:string)=><Note key={w} kind={/Check this row/.test(w)?'warn':undefined}>{w}</Note>)}
+  {d?.records.length>0&&!d.ocr&&<div className="dt-wrap"><table className="dt"><thead><tr><th>Worker</th>{days.map(x=><th key={x} className="num">{ddmmyyyy(x).slice(0,5)}</th>)}<th className="num">Plates</th></tr></thead>
+   <tbody>{d.records.map((r:any,i:number)=><tr key={r.key}><td>{r.identity}</td>{days.map(x=><td key={x} className="num">{plates(r.daily.find((y:any)=>y.date===x))}</td>)}<td className="num"><b>{each[i]}</b></td></tr>)}
+   <tr><td><b>Total</b></td>{days.map(x=><td key={x}></td>)}<td className="num"><b>{each.reduce((a:number,b:number)=>a+b,0)}</b></td></tr></tbody></table></div>}
+  {sheet.other&&<Note kind="warn">This ULB already has a wage sheet for these dates. Open it first, so nobody is paid twice.</Note>}
+  <div className="row gap mt">{sheet.used?<button className="primary" onClick={()=>open(sheet.used)}>Open its wage sheet</button>:<>
+   {sheet.other&&<button className="primary" onClick={()=>open(sheet.other)}>Open the wage sheet for these dates</button>}
+   {sheet.waiting?start&&<button className={sheet.other?'soft':'primary'} onClick={()=>start({ulb_name:sheet.ulb,from_date:sheet.start,to_date:sheet.end,field_doc:String(id)})}>Compare with Scanify</button>:<span className="muted">This sheet is not waiting any more.</span>}</>}</div>
+ </section>;
+}
+
+export function DocumentReview({id,people,startWage,openWage,onSheet}:any){
  const [r,err,load]=useLoad<any>(`documents/${id}/review`,[id]);const [f,F]=useState<any>(null),[vals,V]=useState('');
+ useEffect(()=>{if(r?.sheet)onSheet?.(true)},[r]);
  if(err)return <ErrorText e={err}/>;if(!r)return null;
  const m=f||{...r.meta,person:r.meta.person||''};
  const save=(action:string)=>async()=>{let values=r.meta.values;if(vals.trim()){values=Object.fromEntries(vals.split('\n').filter(x=>x.includes('=')).map(x=>[x.split('=')[0].trim(),x.split('=').slice(1).join('=').trim()]))}await api(`documents/${id}/review`,{...m,person:m.person?Number(m.person):null,values,action});F(null);V('');load()};
- return <div className="docreview"><div className="row spread"><h3>Intake details</h3><span className="row gap"><Pill v={r.meta.status}/><span className={'conf '+r.confidence.toLowerCase()}>Extraction confidence: {r.confidence}</span></span></div>
-  <p className="muted small">{r.confidence_note} OCR and extracted values are suggestions, never approved financial records.</p>
+ const details=<div className="docreview">{!r.sheet&&<><div className="row spread"><h3>About this file</h3><Pill v={r.meta.status}/></div>
+  <p className="muted small">{r.confidence_note} Nothing here is paid or approved.</p></>}
   {r.duplicates.length>0&&<Note kind="warn">The same file was also received as document {r.duplicates.map(d=>'#'+d.id+(d.owner?' from '+d.owner:'')).join(', ')}.</Note>}
-  {r.warnings.map((w,i)=><Note key={i} kind="warn">{w}</Note>)}
+  {!r.sheet&&r.warnings.map((w,i)=><Note key={i} kind="warn">{w}</Note>)}
   <div className="fields four"><L label="Sender"><input value={m.sender||''} onChange={e=>F({...m,sender:e.target.value})} disabled={r.meta.status==='Verified'}/></L>
   <L label="Received (date and time)"><input type="datetime-local" value={m.received_at||''} onChange={e=>F({...m,received_at:e.target.value})} disabled={r.meta.status==='Verified'}/></L>
-  <L label="Source channel"><select value={m.source_channel||''} onChange={e=>F({...m,source_channel:e.target.value})} disabled={r.meta.status==='Verified'}><option value="">Select…</option>{r.channels.map(x=><option key={x}>{x}</option>)}</select></L>
+  <L label="Came by"><select value={m.source_channel||''} onChange={e=>F({...m,source_channel:e.target.value})} disabled={r.meta.status==='Verified'}><option value="">Select…</option>{r.channels.map(x=><option key={x}>{x}</option>)}</select></L>
   <L label="Document type"><select value={m.doc_type||''} onChange={e=>F({...m,doc_type:e.target.value})} disabled={r.meta.status==='Verified'}><option value="">Select…</option>{r.doc_types.map(x=><option key={x}>{x}</option>)}</select></L>
   <L label="ULB"><input value={m.ulb||''} onChange={e=>F({...m,ulb:e.target.value})} disabled={r.meta.status==='Verified'}/></L>
   <L label="Employee"><select value={m.person||''} onChange={e=>F({...m,person:e.target.value})} disabled={r.meta.status==='Verified'}><option value="">Not identified</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>
@@ -198,5 +220,7 @@ export function DocumentReview({id,people}:any){
   <L label="Checked totals, one per line, e.g. total = 3328 (optional: only if you want to record a figure you checked)" wide><textarea rows={3} placeholder={Object.entries(r.meta.values||{}).map(([k,v])=>`${k} = ${v}`).join('\n')||'total = 3328'} value={vals} onChange={e=>V(e.target.value)} disabled={r.meta.status==='Verified'}/></L></div>
   {r.meta.status!=='Verified'?<div className="row gap"><Busy cls="soft" label="Save details" run={save('Save')}/><Busy label="Mark verified by me" run={save('Verify')}/></div>:<Busy cls="soft" label="Reopen for correction" run={async()=>{const note=prompt('Reason for reopening');if(note){await api(`documents/${id}/review`,{action:'Reopen',note});load()}}}/>}
   {r.history.length>0&&<details><summary>Correction history ({r.history.length})</summary><ul className="activity">{r.history.map((h,i)=><li key={i}><b>{h.field}</b><small>{String(h.old??'—')} → {String(h.new??'—')} · {h.name} · {stamp(h.time)}</small></li>)}</ul></details>}
- </div>
+ </div>;
+ if(!r.sheet)return details;
+ return <><WageSheetRead id={id} sheet={r.sheet} start={startWage} open={openWage}/><details><summary>File details and history</summary>{details}</details></>;
 }

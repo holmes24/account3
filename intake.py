@@ -259,8 +259,9 @@ def extract(path,name):
         for i,page in enumerate(pdf.pages):
             content=page.extract_text() or ""
             if len(content.strip())<16:
+                from contextlib import closing
                 import pypdfium2 as pdfium
-                with pdfium.PdfDocument(raw) as render:
+                with closing(pdfium.PdfDocument(raw)) as render:
                     content=scan(render[i].render(scale=1.6).to_pil(), i+1); used_ocr=True
             texts.append(f"Page {i+1}\n"+content)
         text="\n".join(texts); method="PDF and OCR" if used_ocr else "PDF text"
@@ -327,7 +328,13 @@ def work(stop):
         if not task:
             stop.wait(1); continue
         try:
-            out=extract(DATA/"files"/task["digest"],task["name"])
+            path=DATA/"files"/task["digest"]
+            out=extract(path,task["name"])
+            if Path(task["name"]).suffix.lower() in {".png",".jpg",".jpeg",".webp"}:
+                import field_wages
+                form=_queue_transaction(stop, lambda db: field_wages.wage_form(db, task["id"]))
+                if form or re.search(r"(?i)\bwages? sheet|name of worker", out.get("text","")):
+                    out["wage"]=field_wages.photo_sheet(path.read_bytes(), form)
             status="Ready for review"; error=""
         except Exception as e:
             status="Needs attention"; error=str(e)[:350] or type(e).__name__; out={}

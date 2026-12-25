@@ -22,7 +22,7 @@ const KIND_TONE:any={Hold:'red',Pending:'amber','Rate change':'amber','Deduction
 const late=(t:any)=>t&&t.late?<span className="pill red">Late: {t.working_days} working days</span>:t?<span className="pill grey">{t.working_days} working day{t.working_days===1?'':'s'} so far</span>:null;
 
 /** The checking stages of one sheet, what to do next, and its remarks. Shown on a sheet once it is sent for checking. */
-export function ReviewPanel({entity,id,user,changed}:any){
+export function ReviewPanel({entity,id,user,changed,unsaved}:any){
  const [d,err,load]=useLoad<any>(`review/${entity}/${id}`,[id]);
  const [note,N]=useState(''),[e,E]=useState('');
  const [edits,edit]=useState<any>({}),[decision,decide]=useState('');
@@ -40,13 +40,14 @@ export function ReviewPanel({entity,id,user,changed}:any){
    <small>{s.done?(s.stage==='Signatory approval'?`Approved ${when(s.at)}`:`${s.by}${s.on_behalf?' for '+s.on_behalf:''}${s.at?' · '+when(s.at):''}`):s.current?'Waiting':'Not yet'}</small>
    {s.done&&s.note&&s.stage!=='Signatory approval'&&<small className="muted">“{s.note}”</small>}</li>)}</ol>
   {at&&<p className="muted small" style={{margin:'6px 0'}}>{at==='Second check'&&d.can?.single_checker_test?'Local testing: you can complete the second check with the same login.':STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
-  {d.editable?.length>0&&<div className="wb-grid">
+  {/* During the two checks, bills are corrected in the Expense lines table itself. */}
+  {d.editable?.length>0&&(coord||recheck)&&<div className="wb-grid">
    {recheck?<><Note>The PC proposed deductions. Both checks must review the amounts before final approval.</Note>
     <L label="Deduction decision"><select value={decision} onChange={e=>decide(e.target.value)}>
      <option value="">Choose deductions…</option><option value="pc">Use PC deductions</option>
      <option value="accounts">Use original Accounts deductions</option><option value="custom">Keep or edit current deductions</option>
-    </select></L></>:<button className="soft" onClick={()=>showEditor(!editing)}>{editing?'Collapse edits':coord?'Propose deductions':'Edit expense lines'}</button>}
-   {(editing||recheck)&&<><p className="small">{coord?'Changing deductions returns the sheet to first and second check, then final approval.':'Edits are saved when you complete this check.'}</p>
+    </select></L></>:<button className="soft" onClick={()=>showEditor(!editing)}>{editing?'Hide deductions':'Propose deductions'}</button>}
+   {(editing||recheck)&&<><p className="small">{coord?'Changing deductions returns the sheet to first and second check, then final approval.':'Press “Save edits and mark '+String(at).toLowerCase()+' done” below to save your edits.'}</p>
     <div style={{overflowX:'auto'}}><table><thead><tr><th>Date / description</th><th>Category</th><th>Claimed ₹</th>{recheck&&<><th>Original cut</th><th>PC cut</th></>}<th>Deduction ₹</th></tr></thead>
     <tbody>{d.editable.map((line:any)=>{
      const patch=edits[line.id]||{};
@@ -61,8 +62,8 @@ export function ReviewPanel({entity,id,user,changed}:any){
      </tr>)
     })}</tbody></table></div></>}
   </div>}
-  {d.can.check&&<div className="row gap wrap"><button className="primary" onClick={doStep}><Check size={14}/>Mark {at.toLowerCase()} done</button>
-   <span className="muted small">To note what you checked, add a remark of the kind “{d.kinds[0]}” below before pressing this.</span></div>}
+  {d.can.check&&<div className="row gap wrap"><button className="primary" disabled={unsaved} onClick={doStep}><Check size={14}/>{Object.keys(edits).length?'Save edits and mark':'Mark'} {at.toLowerCase()} done</button>
+   {unsaved?<span className="small"><b>Save or undo your bill changes above first.</b></span>:<span className="muted small">To note what you checked, add a remark of the kind “{d.kinds[0]}” below before pressing this.</span>}</div>}
   {d.can.coordinator&&<><div className="row gap wrap">
    <input className="grow" value={note} onChange={x=>N(x.target.value)} placeholder={own?'What you checked (required)':`What ${d.sheet.coordinator_name||'the coordinator'} said, e.g. checked on call, OK (required)`} aria-label="Coordinator's review"/>
    <button className="primary" onClick={doStep}>{own?'Mark coordinator review done':`Record ${d.sheet.coordinator_name||'coordinator'}'s review`}</button>
@@ -155,7 +156,7 @@ export function NoticeBell({user,open}:any){
  if(!d)return null;
  const n=d.count;
  return <><button className={'soft small rv-bell'+(n?' hot':'')} onClick={()=>{load();S(true)}} title="Notices: remarks and sheets waiting"><Bell size={15}/>{n>0?`${n} notice${n===1?'':'s'}`:'Notices'}</button>
-  {show&&<Modal wide title="Notices" sub="Coordinators’ fooding decisions, open remarks on sheets, sheets waiting for you, and checks taking longer than 3 working days (Sundays and holidays are not counted)." onClose={()=>S(false)}>
+  {show&&<Modal wide title="Notices" sub="Remarks, sheets waiting for you and checks that are late." onClose={()=>S(false)}>
    <div className="pad">{d.items.length?d.items.map((i:any,k:number)=><button key={k} className={'rv-notice '+i.type+(i.mine?' mine':'')} onClick={async()=>{S(false);if(i.notice)await api(`weekly-fooding/notices/${i.notice}/seen`,{}).catch(()=>{});open(i.entity,i.id);load()}}>
     {i.type==='remark'?<MessageSquareWarning size={17}/>:<Bell size={17}/>}
     <span><b>{i.title}</b> <span className="muted small">{period(i)}</span><br/>
@@ -173,7 +174,7 @@ export function ReviewDesk({user,open}:any){
  if(err)return <ErrorText e={err}/>;
  const pcs=user?.role==='PCS';
  const amountOf=(r:any)=>r.entity==='fs_expense_sheet'?money?.items?.find((x:any)=>x.id===r.id)?.net_payable:r.amount;
- return <Section title={pcs?'Your team’s sheets':'Sheets being checked'} sub={pcs?'Who has each sheet of your team now. The ones marked “Your turn” need you: open it, add a remark or mark your review done.':'Every sheet sent for checking, with the stage it is at and how long it has waited. Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
+ return <Section title={pcs?'Your team’s sheets':'Sheets being checked'} sub={pcs?'Open the ones marked “Your turn”.':'Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
   <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty={pcs?'Nothing is waiting for your review.':'No sheet is being checked right now.'} onRow={(r:any)=>pcs?Sum(r):open(r.entity,r.id)}
    cols={[{key:'title',label:'Sheet',render:(r:any)=><><b>{r.title}</b><small className="muted"> {period(r)}</small></>},
     {key:'stage',label:'Now at',render:(r:any)=><>{STAGE[r.stage]||r.stage}{r.mine&&<> <span className="pill amber">Your turn</span></>}</>},
@@ -203,19 +204,21 @@ export function ReviewTimeline(){
  const [kind,K]=useState(''),[from,Fr]=useState(''),[to,To]=useState('');
  const q=new URLSearchParams({kind,start:from,end:to}).toString();
  const [d,err,load]=useLoad<any>('review/timeline?'+q,[q]);
- const st=(r:any,k:string)=>r[k]?<>{when(r[k].at)}<small className="muted"> {r[k].by}</small></>:'—';
- return <Section title="Review timeline" sub="When each sheet was received, sent for checking, checked, approved and paid. Working days leave out Sundays and holidays; more than 3 is shown in red."
+ const day=(v:any)=>v?<span title={when(v)} className="nowrap">{when(v).slice(0,10)}</span>:'—';
+ const days=(n:any,max:number)=>n==null?null:<small className={'block '+(n>max?'fs-red':'muted')}>{n} day{n===1?'':'s'}</small>;
+ const st=(r:any,k:string)=>r[k]?<>{day(r[k].at)}<small className="block muted">{r[k].by}</small></>:'—';
+ return <Section title="Checking dates" sub="When each sheet was received, checked, approved and paid." how={<>Working days leave out Sundays and holidays. More than 3 for one step is shown in red. Point at a date to see the time.</>}
   actions={<><a className="soft small" href={'/api/review/timeline.xlsx?'+q}><Download size={14}/>Download Excel</a><Reload load={load}/></>}>
-  <div className="fields six"><L label="Type"><select value={kind} onChange={e=>K(e.target.value)}><option value="">Wages and expenses</option><option>Wages</option><option>Expenses</option></select></L>
+  <div className="filterbar"><L label="Type"><select value={kind} onChange={e=>K(e.target.value)}><option value="">Wages and expenses</option><option>Wages</option><option>Expenses</option></select></L>
    <L label="Period from"><input type="date" value={from} onChange={e=>Fr(e.target.value)}/></L><L label="Period to"><input type="date" value={to} onChange={e=>To(e.target.value)}/></L></div>
   <ErrorText e={err}/>
   <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty="No sheets in this period."
-   cols={[{key:'who',label:'Sheet',render:(r:any)=><><b>{r.kind}</b> · {r.who}<small className="muted"> {period(r)}</small></>},
-    {key:'received',label:'Received',render:(r:any)=>when(r.received)},
-    {key:'sent',label:'Sent for checking',render:(r:any)=><>{when(r.sent)}{r.days_to_send!=null&&<small className={r.days_to_send>3?'fs-red':'muted'}> {r.days_to_send} working day(s)</small>}</>},
+   cols={[{key:'who',label:'Sheet',render:(r:any)=><><b>{r.who}</b><small className="block muted">{r.kind}, {period(r)}</small></>},
+    {key:'received',label:'Received',render:(r:any)=>day(r.received)},
+    {key:'sent',label:'Sent',render:(r:any)=><>{day(r.sent)}{days(r.days_to_send,3)}</>},
     {key:'First check',label:'First check',render:(r:any)=>st(r,'First check')},{key:'Second check',label:'Second check',render:(r:any)=>st(r,'Second check')},
     {key:'Coordinator review',label:'Coordinator',render:(r:any)=>st(r,'Coordinator review')},
-    {key:'approved',label:'Approved',render:(r:any)=><>{when(r.approved)}{r.days_to_approve!=null&&<small className={r.days_to_approve>9?'fs-red':'muted'}> {r.days_to_approve} working day(s) in checking</small>}</>},
+    {key:'approved',label:'Approved',render:(r:any)=><>{day(r.approved)}{days(r.days_to_approve,9)}</>},
     {key:'paid_on',label:'First paid',render:(r:any)=>ddmmyyyy(r.paid_on)},{key:'status',label:'Now',render:(r:any)=>r.stage||r.status}]}/>
  </Section>;
 }
@@ -226,7 +229,7 @@ export function Holidays({user,people}:any){
  const [f,F]=useState({day:'',to:'',name:'',person:''}),[e,E]=useState('');
  const fin=['Accounts','Signatory'].includes(user?.role);
  const add=async()=>{E('');try{await api('review/holidays',{...f,person:f.person?Number(f.person):null});F({day:'',to:'',name:'',person:''});load()}catch(x:any){E(x.message)}};
- return <Section title="Holidays and leave" sub="Days that do not count towards the 3-working-day limit. Sundays never count. Leave of a coordinator counts only for their own reviews.">
+ return <Section title="Holidays and leave" sub="These days are not counted when a check is late. Sundays are never counted.">
   {fin&&<div className="fields six"><L label="From"><input type="date" value={f.day} onChange={x=>F({...f,day:x.target.value})}/></L><L label="To (optional)"><input type="date" value={f.to} onChange={x=>F({...f,to:x.target.value})}/></L>
    <L label="Holiday name"><input value={f.name} onChange={x=>F({...f,name:x.target.value})} placeholder="e.g. Diwali"/></L>
    <L label="Or: who is on leave"><select value={f.person} onChange={x=>F({...f,person:x.target.value})}><option value="">Holiday for everyone</option>{(people||[]).filter((p:any)=>['PCS','Accounts','Signatory'].includes(p.role)).map((p:any)=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>
@@ -245,9 +248,9 @@ export function EntryBooks({user}:any){
  const fin=['Accounts','Signatory'].includes(user?.role);
  const run=async(path:string,body:any)=>{E('');try{await api(path,body);F(null);Rec(null);load()}catch(x:any){E(x.message)}};
  const today=new Date().toISOString().slice(0,10);
- return <Section title="Entry books" sub="Record each entry book when it is given to field staff and when it comes back with the weekly data. Books still out, and book numbers never recorded, are listed so a missing book can be named."
+ return <Section title="Entry books" sub="Which books are with field staff, and which came back."
   actions={<>{fin&&<button className="primary" onClick={()=>F({ulb,staff:'',book_no:'',serial_from:'',serial_to:'',issued_on:today,note:''})}><Plus size={14}/>Book given out</button>}<Reload load={load}/></>}>
-  <div className="fields six"><L label="ULB"><input list="review-flow-ulbs" placeholder="Type or select a ULB" value={ulb} onChange={x=>U(x.target.value)}/><datalist id="review-flow-ulbs">{(d?.ulbs||[]).map((name:string)=><option key={name} value={name}/>)}</datalist><select value={ulb} onChange={x=>U(x.target.value)}><option value="">All ULBs</option>{(d?.ulbs||[]).map((u:string)=><option key={u}>{u}</option>)}</select></L>
+  <div className="filterbar"><L label="ULB"><select value={ulb} onChange={x=>U(x.target.value)}><option value="">All ULBs</option>{(d?.ulbs||[]).map((u:string)=><option key={u}>{u}</option>)}</select></L>
    <L label="Show"><select value={status} onChange={x=>St(x.target.value)}><option value="">All books</option><option value="Given out">Not received yet</option><option>Received</option><option>Missing</option></select></L></div>
   {f&&<div className="fields six panel pad"><L label="ULB"><input value={f.ulb} onChange={x=>F({...f,ulb:x.target.value})}/></L><L label="Field staff"><input value={f.staff} onChange={x=>F({...f,staff:x.target.value})}/></L>
    <L label="Book no."><input value={f.book_no} onChange={x=>F({...f,book_no:x.target.value})}/></L><L label="Serial from"><input value={f.serial_from} onChange={x=>F({...f,serial_from:x.target.value})}/></L>
@@ -290,9 +293,9 @@ export function BackdatedPlates({user}:any){
   return <span className="row gap" style={{flexWrap:'nowrap'}}><select value={r.beneficiary||''} aria-label={'Bank account for '+r.worker} style={{maxWidth:200}} onChange={x=>run(`wage-registers/backdated/${r.id}`,{action:'bank',beneficiary:x.target.value?Number(x.target.value):null})}>
    <option value="">No bank account</option>{rank(r).map((b:any)=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>
    <button className="soft small" onClick={()=>A(adding?.id===r.id?null:r)}><Plus size={13}/>New</button></span>};
- return <Section title="Back-dated plates" sub="Plates done in an earlier period that were not counted in that period's wage sheet. Each entry keeps the work date and the day it was added (days late). A Signatory approves it, then it is paid through the bank like regular wages: approved entries are also on the weekly bank payment sheet (Bank details tab), and paid ones show in Paid wages."
+ return <Section title="Back-dated plates" sub="Old plates that were missed in their own wage sheet." how={<>Add the plates with their work date. A Signatory approves them. They are then paid like regular wages: they are also on the weekly bank payment sheet under Pay wages.</>}
   actions={<>{fin&&<button className="primary" onClick={()=>F({ulb:'',worker:'',work_from:'',work_to:'',added_on:today,plates:'',rate:'',reason:''})}><Plus size={14}/>Add back-dated plates</button>}<a className="soft small" href={'/api/wage-registers/backdated.xlsx?'+new URLSearchParams({status})}><Download size={14}/>Download report</a><Reload load={async()=>{await load();fin&&await reloadSaved()}}/></>}>
-  <div className="fields six"><L label="Show"><select value={status} onChange={x=>St(x.target.value)}><option value="">All</option><option>Waiting for approval</option><option>Approved</option><option>Paid</option><option>Rejected</option></select></L></div>
+  <div className="filterbar"><L label="Show"><select value={status} onChange={x=>St(x.target.value)}><option value="">All</option><option>Waiting for approval</option><option>Approved</option><option>Paid</option><option>Rejected</option></select></L></div>
   {f&&<div className="fields six panel pad"><L label="ULB"><input value={f.ulb} onChange={x=>F({...f,ulb:x.target.value})}/></L><L label="Worker"><input value={f.worker} onChange={x=>F({...f,worker:x.target.value})}/></L>
    <L label="Work date from"><input type="date" value={f.work_from} onChange={x=>F({...f,work_from:x.target.value})}/></L><L label="Work date to"><input type="date" value={f.work_to} onChange={x=>F({...f,work_to:x.target.value})}/></L>
    <L label="Added on"><input type="date" value={f.added_on} onChange={x=>F({...f,added_on:x.target.value})}/></L><L label="Plates"><input inputMode="numeric" value={f.plates} onChange={x=>F({...f,plates:x.target.value})}/></L>
@@ -313,15 +316,14 @@ export function BackdatedPlates({user}:any){
    <L label="Paid from (Bank / GPay)"><input value={paidFrom} onChange={x=>{PF(x.target.value);localStorage.setItem('fl-paid-from',x.target.value)}}/></L>
    <div style={{alignSelf:'end'}}><a className="primary" href={sheetHref} onClick={download}><Download size={14}/>Bank payment sheet</a></div></div>}
   {noBank>0&&fin&&<Note kind="warn">{noBank} approved entr{noBank===1?'y has':'ies have'} no bank account. Pick the worker's saved account in the Bank account column, or press New to add it.</Note>}
-  <DataTable rows={items} empty="No back-dated plates recorded." cols={[{key:'ulb',label:'ULB'},{key:'worker',label:'Worker'},
-   {key:'work_from',label:'Work dates',render:(r:any)=>r.work_from===r.work_to?ddmmyyyy(r.work_from):`${ddmmyyyy(r.work_from)} to ${ddmmyyyy(r.work_to)}`},
-   {key:'added_on',label:'Added on',date:true},{key:'days_late',label:'Days late',num:true},{key:'plates',label:'Plates',num:true},{key:'rate',label:'Rate',money:true},{key:'amount',label:'Amount',money:true},
-   {key:'reason',label:'Reason'},{key:'holder',label:'Bank account',render:bankCell},
+  <DataTable rows={items} empty="No back-dated plates recorded." cols={[{key:'worker',label:'Worker',render:(r:any)=><><b>{r.worker}</b><small className="block muted">{r.ulb}</small></>},
+   {key:'work_from',label:'Work dates',render:(r:any)=><><span className="nowrap">{r.work_from===r.work_to?ddmmyyyy(r.work_from):`${ddmmyyyy(r.work_from)} – ${ddmmyyyy(r.work_to)}`}</span><small className="block muted" title={'Added on '+ddmmyyyy(r.added_on)}>{r.days_late} days late: {r.reason}</small></>},
+   {key:'plates',label:'Plates',num:true,render:(r:any)=><>{r.plates}<small className="block muted">× {inr(r.rate)}</small></>},{key:'amount',label:'Amount',money:true},{key:'holder',label:'Bank account',render:bankCell},
    {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+(r.status==='Paid'?'good':r.status==='Rejected'?'red':r.status==='Approved'?'amber':'grey')}>{r.status==='Approved'?'Not paid yet':r.status}</span>{r.status==='Paid'&&<small className="block muted">{ddmmyyyy(r.paid_on)}{r.reference&&' · '+r.reference}{r.paid_from?' · '+r.paid_from:''}</small>}{r.decide_note&&<small className="block muted">{r.decide_note}</small>}<span className="row gap" style={{marginTop:6}}>{sign&&r.status==='Waiting for approval'&&<><button className="textbtn small" onClick={()=>run(`wage-registers/backdated/${r.id}`,{action:'approve'})}>Approve</button><button className="textbtn danger small" onClick={()=>{const n=window.prompt('Reason for rejecting');if(n)run(`wage-registers/backdated/${r.id}`,{action:'reject',note:n})}}>Reject</button></>}
     {fin&&r.status==='Approved'&&(r.beneficiary?<button className="primary small" onClick={()=>P({...r,utr:'',paid_on:today})}>Record payment</button>:<span className="muted small">Pick bank account first</span>)}
     {fin&&r.status==='Paid'&&<button className="textbtn small" onClick={()=>{const n=window.prompt(`Cancel the payment of ${r.ref}? It will show as approved and unpaid again. Enter the reason (for example: returned by bank).`);if(n)run(`wage-registers/backdated/${r.id}`,{action:'unpay',note:n},`Payment of ${r.ref} cancelled.`)}}>Cancel payment</button>}</span></>}]}/>
   {d&&<p className="muted small">Total (not rejected): <b>{inr(d.total)}</b>. ★ marks accounts saved for this worker before.</p>}
-  {fin&&<BackdatedUpload done={(t:string)=>{M(t);load()}}/>}
+  {fin&&toPay.length>0&&<BackdatedUpload done={(t:string)=>{M(t);load()}}/>}
  </Section>;
 }
 
@@ -330,7 +332,7 @@ function BackdatedUpload({done}:any){
  const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[e,E]=useState(''),[busy,B]=useState(false);
  const paidFrom=localStorage.getItem('fl-paid-from')||'';
  const read=async(id:number)=>{E('');P(null);try{P(await api('wage-registers/backdated/import',{document:id,paid_from:paidFrom}))}catch(x:any){E(x.message)}};
- return <div className="panel pad" style={{marginTop:12}}><b>Upload the paid bank sheet</b><p className="muted small" style={{marginTop:2}}>After paying, enter the payment date into the yellow columns of the back-dated plates bank sheet, then upload it here.</p>
+ return <details className="fold" style={{marginTop:12}}><summary>Upload the paid bank sheet</summary><p className="muted small">After paying, type the payment date in the yellow column of the bank sheet, then upload it here.</p>
   <L label="Filled bank payment sheet (.xlsx)"><input type="file" accept=".xlsx" disabled={busy} onChange={async ev=>{const file=ev.target.files?.[0];ev.target.value='';if(!file)return;B(true);try{const fd=new FormData();fd.append('file',file);const r=await api('upload',fd);const id=r.files?.[0]?.id;if(!id)throw Error(r.files?.[0]?.error||'Upload failed.');D({id,name:file.name});await read(id)}catch(x:any){E(x.message)}finally{B(false)}}}/></L>
   <ErrorText e={e}/>
   {preview&&<>
@@ -339,7 +341,7 @@ function BackdatedUpload({done}:any){
    {!preview.ready.length&&!preview.skipped.length&&<Note kind="warn">No row in this file has a payment date.</Note>}
    <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>
     {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Mark ${preview.ready.length} back-dated entr${preview.ready.length===1?'y':'ies'} paid from ${preview.file}?`} run={async()=>{const r=await api('wage-registers/backdated/import',{document:doc.id,paid_from:paidFrom,commit:true});P(null);D(null);done(`Marked ${r.count} back-dated entr${r.count===1?'y':'ies'} paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div></>}
- </div>
+ </details>
 }
 
 /** Load the review stage of a sheet: used to show the Approve button only when it is ready. */

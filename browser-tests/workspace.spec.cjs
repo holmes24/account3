@@ -18,7 +18,8 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   await checkAccessibility(page);
   await page.getByRole('button', { name: 'Reports', exact: true }).click();
-  await page.getByRole('button', { name: 'Claim analytics' }).click();
+  await page.getByRole('button', { name: 'More tabs' }).click();
+  await page.getByRole('button', { name: 'Claims by category' }).click();
   await expect(page.getByText('0 matching claims')).toBeVisible();
   await checkAccessibility(page);
 
@@ -30,10 +31,10 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   expect(sheet.ok()).toBe(true);
   await page.getByRole('button',{name:/^Expenses(?: \d+)?$/}).click();
   await page.getByRole('button',{name:'All dates',exact:true}).click();
-  await page.getByRole('button',{name:'Missing bills 1',exact:true}).click();
+  await page.getByRole('button',{name:'Bills to come 1',exact:true}).click();
   await page.getByRole('row').filter({hasText:'Audit fixture'}).getByRole('button',{name:'Open sheet',exact:true}).click();
   const review=page.getByRole('dialog');
-  await expect(review.getByRole('button',{name:'Missing bills (1)'})).toHaveAttribute('aria-pressed','true');
+  await expect(review.getByRole('button',{name:'Bills to come (1)'})).toHaveAttribute('aria-pressed','true');
   const lines=review.getByRole('table',{name:'Expense lines'});
   await expect(lines.getByText('Pending original receipt',{exact:false}).first()).toBeVisible();
   await expect(lines.getByText('Receipt already filed',{exact:false})).toHaveCount(0);

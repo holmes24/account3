@@ -21,7 +21,7 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  const overflow=[];
  for(const width of [1280,390]){
   await page.setViewportSize({width,height:820});
-  for(const title of ['Home','Expenses','Wages','Scanify counts','Advances','Sheets being checked','Approvals','Payments','Reports','Who did what']){
+  for(const title of ['Home','Expenses','Wages','Scanify counts','Advances','Approvals','Payments','Reports','Who did what']){
    if(width<800)await page.getByRole('button',{name:'Open navigation'}).click();
    const item=page.locator('.shell>aside nav button').filter({hasText:title}).first();
    if(!await item.count())await page.locator('.shell>aside .navmore').click();
@@ -46,11 +46,20 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  await page.getByRole('button',{name:'Bill photos',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Photos to check'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Enter bill'})).toHaveCount(0);
+ await page.getByRole('button',{name:'More tabs'}).click();
  await page.getByRole('button',{name:'Other claims',exact:true}).click();
  await expect(page.locator('.registerFilter').first()).toBeVisible();
  await page.locator('aside nav button').filter({hasText:'Reports'}).first().click();
- await page.getByRole('button',{name:'Period register',exact:true}).click();
- await expect(page.getByRole('heading',{name:/period wage register/i})).toBeVisible();
+ const more=page.getByRole('button',{name:'More tabs'});
+ if(await more.count())await more.click();
+ await page.getByRole('button',{name:'Wages by period',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Wages by period'})).toBeVisible();
+ // Adding a person used to blank the whole page once the bank accounts had loaded.
+ await page.locator('aside nav button').filter({hasText:'Fooding'}).first().click();
+ await page.getByRole('button',{name:'Fooding staff',exact:true}).click();
+ await page.getByRole('button',{name:'Add person',exact:true}).click();
+ await page.waitForLoadState('networkidle');
+ await expect(page.getByRole('button',{name:'Save person'})).toBeVisible();
  const sample={period_from:'2026-12-11',period_to:'2026-12-17',total:'500',wage_type:'Regular wages'};
  await page.route('**/api/wage-comparisons?status=',route=>route.fulfill({json:[
   {...sample,id:701,ulb:'Sample North',status:'Approved'},

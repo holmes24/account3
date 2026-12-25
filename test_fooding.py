@@ -1,4 +1,6 @@
 """Weekly fooding advance and supervisor end-of-cycle sheets. Every name and number here is made up."""
+import threading
+import time
 import io
 import os
 import tempfile
@@ -7,6 +9,7 @@ from datetime import date, timedelta
 
 sandbox = tempfile.TemporaryDirectory(prefix="fieldledger-fooding-tests-")
 os.environ["FIELDLEDGER_DATA"] = sandbox.name
+os.environ["FIELDLEDGER_OCR_ENGINE"] = "tesseract"
 
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
@@ -328,6 +331,64 @@ class EndOfCycleSheets(Base):
                                                                                                     dict(date="2026-11-04", category="Courier", amount="60", paid="me")])))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))
         self.assertEqual(s["total"], "120", "nothing is added until Accounts save the comparison")
+        # A second photo for the same dates replaces the comparison that is still open.
+        Image.new("RGB", (500, 401), "white").save(raw := io.BytesIO(), "PNG")
+        self.ok(self.acct.post("/api/supervisor-submissions/paper-expense", data=dict(supervisor=sup, period_start=self.START, period_end=self.END), files={"file": ("sheet2.png", raw.getvalue(), "image/png")}))
+        with connect() as db:
+            bid = db.execute("SELECT id FROM fs_bill WHERE supervisor=? ORDER BY id DESC", (sup,)).fetchone()[0]
+        self.ok(self.acct.post(f"/api/supervisor-submissions/photo-sheet/{bid}", json=dict(entries=[dict(date="2026-11-02", category="Xerox", amount="150", paid="me")])))
+        with connect() as db:
+            self.assertEqual([x[0] for x in db.execute("SELECT status FROM fs_upload WHERE supervisor=? ORDER BY id", (sup,))], ["Replaced", "Open"])
+        # One upload box takes a photo, a PDF, Excel or CSV. The same photo can be compared again.
+        def send(name, data, status=200):
+            r = self.acct.post("/api/supervisor-expenses/uploads", data=dict(supervisor=sup, period_start=self.START, period_end=self.END), files={"file": (name, data)})
+            self.assertEqual(r.status_code, status, r.text)
+            return r.json()
+        def settled(photo):
+            for _ in range(200):
+                s = self.ok(self.acct.get(f"/api/supervisor-submissions/photo-sheet/{photo}/state"))
+                if not s["reading"]:
+                    return s
+                time.sleep(.1)
+            self.fail("The photo is still being read.")
+        # The photo is read in the background and compared by itself. An unclear amount is marked, and can be corrected.
+        clear = dict(rows=[dict(date="2026-11-02", category="Xerox", amount="155", agrees=False), dict(date="2026-11-03", category="Auto", amount="60", agrees=True)], notes=["Check the total."])
+        with mock.patch("sheet_reader.read", return_value=clear):
+            self.assertEqual(send("sheet2.png", raw.getvalue()), dict(photo=bid))
+            up = settled(bid)["upload"]
+        view = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{up}"))
+        self.assertEqual([(r["uploaded"]["amount"], bool(r["uploaded"].get("unsure"))) for r in view["rows"] if r["uploaded"]], [("155", True), ("60", False)])
+        self.assertEqual((view["sheet_photo"], view["photo_notes"]), (bid, ["Check the total."]))
+        # Uploaded while the list is already reading it: it is still compared.
+        import field_links as fl
+        go = threading.Event()
+        def slow(*a):
+            go.wait(5)
+            return clear
+        with mock.patch("sheet_reader.read", side_effect=slow):
+            with connect() as db:
+                me = dict(db.execute("SELECT * FROM person WHERE role='Accounts'").fetchone())
+                db.execute("UPDATE fs_bill SET status='To check',guess=json_set(guess,'$.read',0) WHERE id=?", (bid,)); db.commit()
+            fl.read_later(me, bid)
+            send("sheet2.png", raw.getvalue())
+            go.set()
+            self.assertGreater(settled(bid)["upload"], up)
+        # A line that could not be read waits for a person.
+        half = dict(rows=[dict(date="2026-11-02", category="Xerox", amount="", agrees=False)], notes=[])
+        with mock.patch("sheet_reader.read", return_value=half):
+            send("sheet2.png", raw.getvalue())
+            self.assertIsNone(settled(bid)["upload"])
+        self.assertIn(bid, [x["id"] for x in self.ok(self.acct.get("/api/supervisor-expenses/uploads"))["photos"]])
+        r = self.ok(self.acct.post(f"/api/supervisor-submissions/photo-sheet/{bid}", json=dict(entries=[dict(date="2026-11-02", category="Xerox", amount="160", paid="me")])))
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{r['upload']}"))["rows"][0]["uploaded"]["amount"], "160")
+        pages = [Image.new("RGB", (500, 700), c) for c in ("white", "grey")]
+        one, two = io.BytesIO(), io.BytesIO()
+        pages[0].save(one, "PDF"); pages[0].save(two, "PDF", save_all=True, append_images=pages[1:])
+        self.assertGreater(send("sheet.pdf", one.getvalue())["photo"], bid)
+        self.assertIn("2 pages", send("sheet.pdf", two.getvalue(), 400)["detail"])
+        up = send("sheet.csv", b"Date,Category,Amount\n02/11/2026,Xerox,170\n")["id"]
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{up}"))["rows"][0]["uploaded"]["amount"], "170")
+        self.assertIn("could not be opened", send("notes.txt", b"hello", 400)["detail"])
 
 
 if __name__ == "__main__":

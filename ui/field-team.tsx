@@ -47,7 +47,7 @@ export function FieldTeam({close,changed,canWrite}:any){
  const [d,D]=useState<any>(null);
  const done=async()=>{D(null);await Promise.all([loadPcs(),loadSups()]);changed&&changed()};
  const actions=(kind:string)=>(r:any)=>canWrite?<span className="row gap"><button className="textbtn small" onClick={()=>D({kind,x:r})}><Pencil size={12}/>Edit</button><Busy cls="textbtn small" label={r.archived?'Bring back':'Remove from lists'} run={async()=>{await api(`supervisor-expenses/${kind==='pc'?'pcs':'supervisors'}/${r.id}`,{archived:!r.archived});await done()}}/></span>:null;
- return <Modal title="PCs and field supervisors" sub="Typed in by hand for now. Each person gets an ID that never changes, so they can be matched with another app later." onClose={close} wide>
+ return <Modal title="PCs and field supervisors" sub="Click a name to change it. Each person has a fixed ID." onClose={close} wide>
   <div className="pad">
    <ErrorText e={e1||e2}/>
    <div className="row gap">{canWrite&&<><button className="primary" onClick={()=>D({kind:'fs'})}><Plus size={14}/>Add field supervisor</button><button className="soft" onClick={()=>D({kind:'pc'})}><Plus size={14}/>Add PC</button></>}<label className="small"><input type="checkbox" checked={arch} onChange={e=>Ar(e.target.checked)}/> Also show people removed from the lists</label></div>

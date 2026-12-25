@@ -1,4 +1,4 @@
-"""Read a photo of the filled-in Expenses Format on this computer (Tesseract). Nothing is sent anywhere.
+"""Read a photo of the filled-in Expenses Format on this computer. Nothing is sent anywhere.
 
 The printed form does most of the work: the printed names on the left give the rows, the ruled lines give the
 date columns, and only boxes with ink in them are read. Handwriting is often misread, so every figure is only a
@@ -139,13 +139,25 @@ def read(raw, start, end):
             gray = ImageOps.exif_transpose(src).convert("L")
     except OSError as e:
         raise ValueError("Only a photo can be read. For a PDF, type the lines from it.") from e
+    photo = gray
     gray = ImageOps.autocontrast(gray.resize((WIDTH, max(1, gray.height * WIDTH // gray.width)), Image.LANCZOS), cutoff=1)
     gray = _straighten(gray)
-    at = _rows(gray)
     ink = _ink(gray)
     order = [DATE_ROW, *HEADS, TOTAL_ROW]
+    try:
+        at = _rows(gray)
+        left, step = _columns(ink, at[DATE_ROW], at[TOTAL_ROW])
+    except ValueError:
+        # Not the usual form. It may be the older sheet: one row for each date, the expenses across the top.
+        import photo_reader
+        try:
+            other = photo_reader.form(photo, start, end) if photo_reader.available() else None
+        except (OSError, RuntimeError):
+            other = None
+        if other:
+            return other
+        raise
     height = sorted((at[b] - at[a]) / (b - a) for a, b in zip(order, order[1:]))[len(order) // 2]
-    left, step = _columns(ink, at[DATE_ROW], at[TOTAL_ROW])
 
     def cell(r, c):
         """The inside of one box, or None when nothing is written there."""

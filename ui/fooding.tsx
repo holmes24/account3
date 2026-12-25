@@ -61,7 +61,7 @@ export function FoodingRosterForm({s,close,finish}:any){
  const person=people.find((p:any)=>String(p.id)===worker);
  useEffect(()=>{Days(weekDates(week).map(date=>({date,breakfast:false,lunch:false,dinner:false})))},[week]);
  function toggle(index:number,key:string){Days(days.map((d,i)=>i===index?{...d,[key]:!d[key]}:d))}
- return <Modal wide title="Prepare weekly fooding roster" sub="Create one worker’s Monday–Sunday meal plan. Use the approved rates and record any previous-week adjustment for coordinator confirmation." onClose={close}>
+ return <Modal wide title="Prepare weekly fooding roster" sub="One worker’s meals, Monday to Sunday." onClose={close}>
   <Form label={busy?'Saving…':'Save draft roster'} cancel={close} onSave={async d=>{B(true);E('');try{const result=await api('fooding-rosters',{person:d.person,ulb:d.ulb,week_start:d.week_start,days,rates,previous_adjustment:d.previous_adjustment||'0',previous_week:d.previous_week||'',adjustment_reason:d.adjustment_reason||'',source:d.source||'',note:d.account_note||''});await finish(result.id)}catch(x:any){E(x.message||'Could not save the weekly roster.')}finally{B(false)}}}>
    <div className="rosterFormIntro full"><b>Before you start</b><span>Prepare one worker at a time. Additions, leave and meal exclusions are captured day by day. The worker’s regular expense meal claim remains separate.</span></div>
    <Field name="person" label="Worker" options={people.map((p:any)=>[p.id,`${p.name} · ${p.role} · ${p.ulb||'ULB missing'}`])} value={worker} onChange={e=>{W(e.target.value);const p=people.find((x:any)=>String(x.id)===e.target.value);U(p?.ulb||'')}}/>

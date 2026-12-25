@@ -1,0 +1,6 @@
+# The free photo reader, in its own environment so the main one stays small:
+#   python -m venv .venv-reader
+#   .venv-reader/Scripts/python -m pip install -r requirements-reader.txt
+# The first photo downloads the reading models once (about 20 MB). After that it works without internet.
+rapidocr==3.10.1
+onnxruntime==1.32.0

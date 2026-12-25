@@ -164,3 +164,40 @@ def image_wage_drafts(text):
         if values:
             worker["daily"].append({"date": day, **{k: values.get(k, "") for k in "hsldm"}})
     return {"ocr": True, "text": text, "records": records}
+
+
+def photo_sheet(raw, form=None):
+    """The workers and daily plates on a photo of a wage sheet, or None when it could not be read as one.
+    form: what the supervisor said when sending it (ULB and work dates)."""
+    import io
+    import photo_reader
+    from PIL import Image, ImageOps
+    if not photo_reader.available():
+        return None
+    form = form or {}
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            found = photo_reader.wage(ImageOps.exif_transpose(im).convert("L"), form.get("period_start") or "", form.get("period_end") or "")
+    except (OSError, RuntimeError):
+        return None
+    return found and dict(found, ulb=form.get("ulb") or found["ulb"])
+
+
+def photo_records(sheet):
+    """The same shape as read_field_sheet(): one group for each worker, with only the plates of the day."""
+    ddmm = lambda x: "/".join(reversed(x.split("-")))
+    records, warnings = [], ["These counts were read from the photo. Check them with it before you continue."]
+    for i, w in enumerate(sheet["workers"], 1):
+        plates = sum(map(int, w["days"].values()))
+        if not w["agrees"]:
+            warnings.append(f"{w['name']}: the days add up to {plates}" + (f" but the sheet says {w['total']}" if w["total"] and int(w["total"]) != plates else "") + ". Check this row with the photo.")
+        records.append(dict(key=str(i), identity=w["name"], ulb=sheet["ulb"], period=f"{ddmm(sheet['start'])} to {ddmm(sheet['end'])}", persons="", reference="", references=[],
+                            daily=[dict(dict.fromkeys("hsldm", ""), date=d, total=n) for d, n in w["days"].items()],
+                            counts=dict.fromkeys("hsldm"), total_plates=str(plates), source_rows=["Photo"]))
+    return dict(records=[r for r in records if r["daily"]], warnings=warnings, photo=True)
+
+
+def wage_form(db, doc):
+    """The supervisor's message this document came with."""
+    r = db.execute("SELECT f.*,s.name supervisor_name FROM fs_form f JOIN fs_supervisor s ON s.id=f.supervisor WHERE f.doc=? AND f.kind='wage' ORDER BY f.id DESC LIMIT 1", (doc,)).fetchone()
+    return dict(r) if r else None

@@ -272,6 +272,33 @@ def review_expenses(db, u, eid, info, stage, payload):
     return proposed
 
 
+def _may_check(db, u, entity, eid, stage):
+    require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
+    if stage == "Second check" and separate_checker(entity, u):
+        first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
+        require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
+
+
+def save_edits(db, u, eid, p):
+    """Save corrections typed into the expense lines while a sheet is being checked. The check itself stays open."""
+    import supervisor_expenses as se
+    from supervisor_payments import _bump
+    stage = current_stage(db, EXPENSE, eid)
+    require(stage in CHECKS, "This sheet is not at first or second check. Return it to draft to change a bill.")
+    info = require_stage(db, EXPENSE, eid, stage)
+    _may_check(db, u, EXPENSE, eid, stage)
+    before, proposal = expense_review(db, eid)
+    require(not proposal, "The coordinator proposed deductions. Decide them under Checking first.")
+    require(p.get("edits"), "Nothing was changed.")
+    review_expenses(db, u, eid, info, stage, dict(edits=p["edits"], version=p.get("version")))
+    after = {x["id"]: x for x in se._lines(db, eid)}
+    changed = [dict(before=se._describe(x), after=se._describe(after[x["id"]])) for x in before if se._describe(x) != se._describe(after[x["id"]])]
+    if changed:
+        se._history(db, u, eid, _bump(db, eid), "Edited supervisor expense sheet",
+                    dict(reason="Corrected during " + stage.lower(), header=[], added=[], changed=changed, removed=[]))
+    return dict(id=eid, changed=len(changed))
+
+
 def record(db, u, entity, eid, p):
     """Record one checking stage as done."""
     stage = clean(p.get("stage"), 40)
@@ -282,10 +309,7 @@ def record(db, u, entity, eid, p):
         require(int(p["version"]) == int(info["version"]), "This sheet changed since you opened it. Reload and try again.")
     on_behalf = ""
     if stage in CHECKS:
-        require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
-        if stage == "Second check" and separate_checker(entity, u):
-            first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
-            require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
+        _may_check(db, u, entity, eid, stage)
     else:
         own = u["role"] == "PCS" and info["coordinator"] == u["id"]
         if not own:
@@ -884,6 +908,11 @@ def build_router(user):
     def get_summary(entity: str, eid: int, u=Depends(user)):
         with connect() as db:
             return summary(db, u, _entity(entity), eid)
+
+    @r.post("/expense/{eid}/lines")
+    def post_lines(eid: int, p: dict, u=Depends(user)):
+        with transaction() as db:
+            return save_edits(db, u, eid, p)
 
     @r.post("/{entity}/{eid}/step")
     def post_step(entity: str, eid: int, p: dict, u=Depends(user)):

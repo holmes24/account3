@@ -205,7 +205,15 @@ def wages_field_source(doc:int,u=Depends(user)):
         from PIL import Image
         from intake import ocr
         from field_wages import image_wage_drafts
+        from field_wages import photo_records, photo_sheet, wage_form
         cached = json.loads(item["result"] or "{}")
+        if "wage" not in cached:
+            with connect() as db: form = wage_form(db, doc)
+            cached["wage"] = photo_sheet(path.read_bytes(), form)
+            with transaction() as db:
+                db.execute("UPDATE document SET result=json_set(result,'$.wage',json(?)) WHERE id=? AND status='Ready for review'", (json.dumps(cached["wage"], ensure_ascii=False), doc))
+        if cached["wage"]:
+            return photo_records(cached["wage"])
         text = cached.get("text")
         if text is None:
             with Image.open(path) as image:

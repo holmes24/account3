@@ -1542,6 +1542,8 @@ def upload_detail(db, u, uid):
     x["photos"] = {r["id"]: r for r in rows(db, "SELECT id,name,status,sheet FROM fs_bill WHERE id IN (%s)" % ",".join("?" * len(photos)), photos)}
     sent = db.execute("SELECT id,note FROM fs_form WHERE upload=?", (uid,)).fetchone()
     x["from_link"], x["returned_note"] = bool(sent), sent["note"] if sent else ""
+    seen = db.execute("SELECT id,json_extract(guess,'$.notes') FROM fs_bill WHERE supervisor=? AND json_extract(guess,'$.sheet_form')=?", (x["supervisor"], sent["id"])).fetchone() if sent else None
+    x["sheet_photo"], x["photo_notes"] = (seen[0], json.loads(seen[1] or "[]")) if seen else (None, [])
     x["categories"] = CATEGORIES
     x["ulb"] = (_sheet_row(db,x["sheet"]) if x["sheet"] else _supervisor(db,x["supervisor"]))["ulb"]
     registered = {}

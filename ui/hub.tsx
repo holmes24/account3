@@ -31,31 +31,33 @@ export function workCounts(w:any){
  return {approvals,payments,checking};
 }
 
-const DONE:any={'Awaiting review':{title:'Sheets awaiting approval',sub:'Open a sheet or a weekly fooding list to review it and take action.',empty:'Nothing is waiting for approval right now.'},
- Approved:{title:'Approved sheets, not fully paid yet',sub:'Wage sheets, supervisor expense sheets and fooding lists the Signatory has approved.',empty:'No approved sheet is waiting for payment.'},
- Paid:{title:'Paid sheets',sub:'Approved and fully paid.',empty:'No sheet is fully paid yet.'},Rejected:{title:'Rejected sheets',sub:'Sheets the Signatory did not approve.',empty:'No sheet is rejected.'}};
-export function ApprovalHub({openWage,openExpense,openFooding,stage='Awaiting review'}:any){
+const DONE:any={'Awaiting review':{title:'Sheets awaiting approval',empty:'Nothing is waiting for approval right now.'},
+ Approved:{title:'Approved, still to pay',empty:'No approved sheet is waiting for payment.'},
+ Paid:{title:'Paid sheets',empty:'No sheet is fully paid yet.'},Rejected:{title:'Rejected sheets',empty:'No sheet is rejected.'}};
+export function ApprovalHub({openWage,openExpense,openFooding,signatory=false,stage='Awaiting review'}:any){
  const {wc,wp,fs,food,ready,turns}=useWork();
  if(!ready)return null;
  const now=(entity:string,x:any,other:string)=>STAGE[stageOf(turns,entity,x.id)?.stage]||other;
+ const turn=(entity:string,x:any)=>{const t=stageOf(turns,entity,x.id);return t?{mine:t.mine,days:t.working_days,late:t.late,remarks:t.open_remarks}:{}};
  const text=DONE[stage]||DONE['Awaiting review'];
+ const waiting=stage==='Awaiting review';
  const wageRow=(c:any,state:string)=>({id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type+' sheet',who:c.ulb,period:period(c.period_from,c.period_to),amount:c.total,state,sort:c.period_from});
- const sheetRow=(x:any,state:string)=>({id:'f'+x.id,recordId:x.id,supervisor:x.supervisor,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable,state,sort:x.period_start});
+ const sheetRow=(x:any,state:string)=>({id:'f'+x.id,recordId:x.id,supervisor:x.supervisor,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable??x.approved_amount??x.payable,state,sort:x.period_start});
  const foodRow=(w:any,n:number,amount:string,state:string)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding list',who:`${n} ${n===1?'person':'people'}`,period:weekLabel(w.week_start),amount,state,sort:w.week_start});
  const wagePaid=(c:any)=>['Paid','Via claims'].includes(wp[c.id]?.state);
  const rows=stage==='Approved'?[...wc.filter(c=>c.status==='Approved'&&!wagePaid(c)).map(c=>wageRow(c,wp[c.id]?.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>sheetRow(x,x.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...food.filter((w:any)=>w.pay).map((w:any)=>foodRow(w,w.pay,w.pay_amount,'Approved, not paid'))]
   :stage==='Paid'?[...wc.filter(c=>c.status==='Approved'&&wagePaid(c)).map(c=>wageRow(c,wp[c.id]?.state==='Via claims'?'Paid through claims':'Paid')),...fs.filter((x:any)=>x.state==='Paid').map((x:any)=>sheetRow(x,'Paid')),...food.filter((w:any)=>w.paid).map((w:any)=>foodRow(w,w.paid,w.paid_amount,'Paid'))]
   :stage==='Rejected'?[...wc.filter(c=>c.status==='Rejected').map(c=>wageRow(c,'Rejected')),...fs.filter((x:any)=>x.state==='Rejected').map((x:any)=>sheetRow(x,'Rejected'))]:[
-  ...wc.filter(c=>WAITING[c.status]).map(c=>wageRow(c,now('wage_comparison',c,WAITING[c.status]))),
-  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>sheetRow(x,now('fs_expense_sheet',x,'Being checked'))),
-  ...food.filter((w:any)=>w.sign).map((w:any)=>foodRow(w,w.sign,w.sign_amount,'Waiting for Signatory')),
+  ...wc.filter(c=>WAITING[c.status]).map(c=>({...wageRow(c,now('wage_comparison',c,WAITING[c.status])),...turn('wage_comparison',c)})),
+  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>({...sheetRow(x,now('fs_expense_sheet',x,'Being checked')),...turn('fs_expense_sheet',x)})),
+  ...food.filter((w:any)=>w.sign).map((w:any)=>({...foodRow(w,w.sign,w.sign_amount,'Waiting for Signatory'),mine:signatory})),
  ];
  const drafts=wc.filter(c=>c.status==='Draft').length+fs.filter((x:any)=>x.state==='Draft').length;
- return <Section title={text.title} sub={text.sub}>
-  <DataTable search={rows.length>0} rows={rows} onRow={(r:any)=>r.type==='fooding'?openFooding(r.recordId):r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor',render:(r:any)=><AccountLink id={r.supervisor} name={r.who}/>},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='fooding'?'Open list':'Open sheet'} <ChevronRight size={13}/></span>}]}
+ return <Section title={text.title} how={waiting&&<>Each sheet goes through a first check, a second check, the coordinator and then the Signatory. Each step should take no more than 3 working days. Sundays and holidays are not counted.</>}>
+  <DataTable search={rows.length>0} rows={waiting?[...rows].sort((a:any,b:any)=>Number(!!b.mine)-Number(!!a.mine)):rows} onRow={(r:any)=>r.type==='fooding'?openFooding(r.recordId):r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort={waiting?undefined:'sort'} cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor',render:(r:any)=><AccountLink id={r.supervisor} name={r.who}/>},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:waiting?'Now with':'Status',render:(r:any)=><>{waiting?r.state.replace(/^Waiting for /,'').replace(/^./,(c:string)=>c.toUpperCase()):r.state}{r.mine&&<> <span className="pill amber">Your turn</span></>}{r.remarks>0&&<> <span className="pill red">{r.remarks} remark{r.remarks===1?'':'s'}</span></>}</>},...(waiting?[{key:'days',label:'Waiting',num:true,render:(r:any)=>r.days==null?'—':<span className={r.late?'fs-red':''}>{r.days} day{r.days===1?'':'s'}{r.late?', late':''}</span>}]:[]),{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='fooding'?'Open list':'Open sheet'} <ChevronRight size={13}/></span>}]}
    empty={text.empty}/>
-  {stage!=='Rejected'&&rows.length>1&&<p className="listsum">Total of {rows.length} lists and sheets: <b><Signed v={sum(rows.map(r=>String(r.amount||'0')))}/></b></p>}
-  {stage==='Awaiting review'&&drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
+  {stage!=='Rejected'&&rows.length>1&&<p className="listsum">Total of {rows.length}: <b><Signed v={sum(rows.map(r=>String(r.amount||'0')))}/></b></p>}
+  {stage==='Awaiting review'&&drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not sent yet. Finish {drafts===1?'it':'them'} on Wages or Expenses.</Note>}
  </Section>;
 }
 
@@ -68,7 +70,7 @@ function SupervisorPaymentDialog({id,user,close,onChanged}:any){
 
 export function PaymentHub({go,user,openWage,openFooding}:any){
  const [selected,select]=useState<number|null>(null);
- const [status,setStatus]=useState('All sheets');
+ const [status,setStatus]=useState('Still to pay');
  const {wc,wp,fs,food,ready,reloadSupervisors,paymentError,hasPayments}=useWork();
  if(paymentError)return <p role="alert" className="error">{paymentError}</p>;
  if(!hasPayments)return <p role="status">Checking wage payments…</p>;
@@ -80,13 +82,13 @@ export function PaymentHub({go,user,openWage,openFooding}:any){
  const meals=food.filter((w:any)=>w.pay||w.paid).map((w:any)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding',who:`${w.pay+w.paid} ${w.pay+w.paid===1?'person':'people'}`,period:weekLabel(w.week_start),approved:w.approved_amount,paid:w.paid_amount,left:w.pay_amount,state:!w.pay?'Paid':w.paid?'Part paid':'Unpaid',sort:w.week_start}));
  const rows=[...wages,...sups,...meals].sort((a:any,b:any)=>Number(Number(b.left)>0)-Number(Number(a.left)>0)||String(b.sort).localeCompare(String(a.sort)));
  const tot=(k:string)=>sum(rows.map(r=>r[k]||'0'));
- const visible=rows.filter(r=>status==='All sheets'||(status==='Balance due'?Number(r.left)>0:r.state===status));
- return <Section title="Wages, supervisor expenses and fooding" sub="Includes direct wages, approved supervisor expenses and weekly fooding. Claim-linked wages appear under claims. Filter the list to find outstanding payments.">
+ const visible=rows.filter(r=>status==='All sheets'||(status==='Still to pay'?Number(r.left)>0:r.state===status));
+ return <Section title="Wages, supervisor expenses and fooding">
   <div className="kpis three"><div className="kpi"><small>Approved</small><b>{inr(tot('approved'))}</b></div><div className="kpi"><small>Paid</small><b>{inr(tot('paid'))}</b></div><div className="kpi"><small>Still to pay</small><b>{inr(tot('left'))}</b></div></div>
   <DataTable search={rows.length>0} rows={visible} toolbar={rows.length>0&&<select aria-label="Sheet payment status" value={status} onChange={e=>setStatus(e.target.value)}>
-    {['All sheets','Balance due','Unpaid','Part paid','Paid'].map(s=><option key={s}>{s}</option>)}
+    {['Still to pay','Unpaid','Part paid','Paid','All sheets'].map(s=><option key={s}>{s}</option>)}
    </select>} onRow={(r:any)=>r.type==='fooding'?openFooding(r.recordId):r.type==='wage'?openWage(r.recordId):select(r.sheet)} cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor',render:(r:any)=><AccountLink id={r.supervisor} name={r.who}/>},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment',render:(r:any)=><span className={'pill '+(/^Paid/.test(r.state)?'good':/Unpaid|Part/.test(r.state)?'amber':'grey')}>{r.state}</span>},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='fooding'?'Open fooding list':r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
-   empty={rows.length?'No sheets match this payment status.':'Nothing is approved for payment yet.'}/>
+   empty={!rows.length?'Nothing is approved for payment yet.':status==='Still to pay'?'Everything approved is paid.':'No sheets match this choice.'}/>
   {selected&&<SupervisorPaymentDialog key={selected} id={selected} user={user} close={()=>select(null)} onChanged={reloadSupervisors}/>}
  </Section>;
 }
@@ -97,10 +99,10 @@ export function SupervisorAdvances({canWrite,open}:any){
  const [rep]=useLoad<any>('reports/supervisor-advances-by-pc?format=json',[]);
  return <>
   {opts&&<AdvancesSection canWrite={canWrite} supervisors={opts.supervisors} open={open}/>}
-  {rep?.rows?.length>0&&<Section title="Still to adjust, by PC" sub="Advances given to field supervisors and not yet taken off an expense sheet or returned." actions={<><a className="soft small" href="/api/reports/supervisor-advances-by-pc?format=xlsx">Excel</a><a className="soft small" href="/api/reports/supervisor-advances?format=xlsx">Excel, one row per advance</a></>}>
+  {rep?.rows?.length>0&&<details className="panel fold"><summary>Still to adjust, by PC</summary><div className="wb-body"><p className="row gap"><a className="textbtn small" href="/api/reports/supervisor-advances-by-pc?format=xlsx">Download Excel</a><a className="textbtn small" href="/api/reports/supervisor-advances?format=xlsx">Download Excel, one row per advance</a></p>
    <DataTable search={false} rows={(rep?.rows||[]).map((r:any,i:number)=>({id:i,pc:r[0],sups:r[1],n:r[2],given:r[3],left:r[4],oldest:r[5]}))} cols={[{key:'pc',label:'PC',render:(r:any)=>r.pc==='Total'?<b>Total</b>:r.pc},{key:'sups',label:'Supervisors',num:true},{key:'n',label:'Advances',num:true},{key:'given',label:'Amount given',money:true},{key:'left',label:'Still to adjust',money:true},{key:'oldest',label:'Oldest given on',render:(r:any)=>r.oldest?ddmmyyyy(r.oldest):''}]}
     empty="No supervisor advances are waiting to be adjusted."/>
-  </Section>}
+  </div></details>}
  </>;
 }
 
@@ -125,24 +127,24 @@ export function NextSteps({go,role,claimsToReview=0,work,dash,openFooding}:any){
  const waitPC=wc.filter((c:any)=>c.status==='Submitted'&&c.pcs).length;
  const waitSign=turns.filter((t:any)=>t.mine&&t.stage==='Signatory approval').length;
  if(role==='Signatory'&&(waitSign||claimsToReview))tasks.push({area:'Approvals',text:`Approve ${n(waitSign+claimsToReview,'sheet or claim','sheets and claims')} waiting for you`,where:['Approvals'],button:'Open approvals'});
- if(role==='Signatory')for(const w of food)if(w.sign)tasks.push({area:'Fooding',text:`Approve weekly fooding for ${pp(w.sign)}, ${inr(w.sign_amount)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
+ if(role==='Signatory')for(const w of food)if(w.sign)tasks.push({area:'Fooding',text:`Approve fooding for ${pp(w.sign)}, ${inr(w.sign_amount)}, week of ${ddmmyyyy(w.week_start)}`,week:w.week_start,button:'Open fooding list'});
  if(accounts){
-  for(const [stage,todo] of [['First check','Do the first check on'],['Second check','Do the second check on'],['Coordinator review','Do the coordinator review of']]){const xs=checks.filter((t:any)=>t.stage===stage);if(xs.length)tasks.push({area:'Checking',text:`${todo} ${n(xs.length,'sheet','sheets')} (${xs.slice(0,2).map((t:any)=>t.who).join(', ')}${xs.length>2?' and more':''})`,where:['Checking'],button:'Open sheets to check'})}
+  if(checks.length)tasks.push({area:'Approvals',text:`Check ${n(checks.length,'sheet','sheets')} waiting for you`,where:['Approvals'],button:'Open approvals'});
   if(count('bills'))tasks.push({area:'Expenses',text:`Check ${n(count('bills'),'bill photo','bill photos')}`,where:['Expenses','Bill photos'],button:'Open bill photos'});
   if(count('pending'))tasks.push({area:'Expenses',text:`Confirm ${n(count('pending'),'QR payment','QR payments')}`,where:['Expenses','QR payments'],button:'Open QR payments'});
-  if(count('unmatched'))tasks.push({area:'Expenses',text:`Link ${n(count('unmatched'),'confirmed QR payment','confirmed QR payments')} to an expense`,where:['Expenses','QR payments'],button:'Open QR payments'});
+  if(count('unmatched'))tasks.push({area:'Expenses',text:`Add ${n(count('unmatched'),'QR payment','QR payments')} to an expense`,where:['Expenses','QR payments'],button:'Open QR payments'});
   if(count('comparisons'))tasks.push({area:'Expenses',text:`Compare ${n(count('comparisons'),'sheet','sheets')} a supervisor sent with our record`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
   if(count('holds'))tasks.push({area:'Expenses',text:`Decide ${n(count('holds'),'amount on hold','amounts on hold')}`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
-  if(fsDraft)tasks.push({area:'Expenses',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
+  if(fsDraft)tasks.push({area:'Expenses',text:`Finish ${n(fsDraft,'expense sheet','expense sheets')}`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
   if(count('wages'))tasks.push({area:'Wages',text:`Check ${n(count('wages'),'new wage sheet','new wage sheets')} from supervisors`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
-  if(wcDraft)tasks.push({area:'Wages',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
-  for(const w of food)if(w.draft)tasks.push({area:'Fooding',text:`Check weekly fooding for ${pp(w.draft)} (${weekLabel(w.week_start)}) and send it to the coordinator`,week:w.week_start,button:'Open fooding list'});
-  if(fsToPay)tasks.push({area:'Pay',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, ${inr(sum(fsPay.map((x:any)=>String(x.balance||'0'))))}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
-  if(wcToPay)tasks.push({area:'Pay',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then mark paid`,where:['Wages','Paid wages'],button:'Open paid wages'});
-  for(const w of food)if(w.pay)tasks.push({area:'Pay',text:`Pay weekly fooding for ${pp(w.pay)}, ${inr(w.pay_amount)} (${weekLabel(w.week_start)}), then record the payment`,week:w.week_start,button:'Open fooding list'});
+  if(wcDraft)tasks.push({area:'Wages',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
+  for(const w of food)if(w.draft)tasks.push({area:'Fooding',text:`Check fooding for ${pp(w.draft)}, week of ${ddmmyyyy(w.week_start)}`,week:w.week_start,button:'Open fooding list'});
+  if(fsToPay)tasks.push({area:'Pay',text:`Pay ${n(fsToPay,'supervisor','supervisors')}, ${inr(sum(fsPay.map((x:any)=>String(x.balance||'0'))))}`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
+  if(wcToPay)tasks.push({area:'Pay',text:`Pay ${n(wcToPay,'wage sheet','wage sheets')}`,where:['Wages','Paid wages'],button:'Open pay wages'});
+  for(const w of food)if(w.pay)tasks.push({area:'Pay',text:`Pay fooding for ${pp(w.pay)}, ${inr(w.pay_amount)}, week of ${ddmmyyyy(w.week_start)}`,week:w.week_start,button:'Open fooding list'});
   if(docsToCheck)tasks.push({area:'Files',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
   if(metric('overdue'))tasks.push({area:'Advances',text:`Follow up ${n(metric('overdue'),'advance','advances')} with late bills`,where:['Advances'],button:'Open advances'});
-  if(metric('unallocated'))tasks.push({area:'Payments',text:`Match ${n(metric('unallocated'),'company payment','company payments')} to a claim`,where:['Reconciliation'],button:'Open match payments'});
+  if(metric('unallocated'))tasks.push({area:'Payments',text:`Match ${n(metric('unallocated'),'company payment','company payments')} to a claim`,where:['Payments','Match payments'],button:'Open match payments'});
   if(metric('sync_failures'))tasks.push({area:'Scanify',text:`Retry ${n(metric('sync_failures'),'Scanify fetch','Scanify fetches')} that failed`,where:['Scanify Data'],button:'Open Scanify counts'});
  }
  if(role==='PCS')for(const w of food)if(w.coordinator)tasks.push({area:'Fooding',text:`Approve or hold weekly fooding for ${pp(w.coordinator)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
@@ -158,12 +160,12 @@ export function NextSteps({go,role,claimsToReview=0,work,dash,openFooding}:any){
   {label:'Weekly fooding',to:['Fooding','Weekly list'],draft:food.reduce((n,x)=>n+x.draft,0),checking:food.reduce((n,x)=>n+x.coordinator+x.sign,0),
    due:meals?sum(food.map(x=>String(x.pay_amount||0))):null,paid:meals?sum(food.map(x=>String(x.paid_amount||0))):null}
  ];
- return <>{accounts&&work.ready&&<section className="panel position"><h2>Work and payments <small>All periods · direct payments</small></h2>
- <table><thead><tr><th>Work</th><th>Draft</th><th>In review</th><th>Still to pay</th><th>Paid</th></tr></thead>
+ return <>{accounts&&work.ready&&<section className="panel position"><h2>Work and payments</h2>
+ <table><thead><tr><th>Work</th><th>To finish</th><th>Being checked</th><th>Still to pay</th><th>Paid</th></tr></thead>
  <tbody>{stages.map(s=><tr key={s.label}><th><button className="textbtn" onClick={()=>go(...s.to)}>{s.label}</button></th>
  <td>{s.draft}</td><td>{s.checking}</td><td>{s.due==null?'—':inr(s.due)}</td><td>{s.paid==null?'—':inr(s.paid)}</td></tr>)}</tbody></table></section>}
  <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2></div>{role&&<strong className="task-count">{tasks.length} {tasks.length===1?'task':'tasks'}</strong>}</header>
-  <div className="wb-body">{role&&(tasks.length?<ul className="todo">{tasks.map(x=><li key={x.text}><span className={'area area-'+x.area.toLowerCase()}>{x.area}</span><span className="grow">{x.text}</span><button className="soft small" onClick={()=>x.week?openFooding(x.week):go(...x.where!)}>{x.button} <ChevronRight size={14}/></button></li>)}</ul>:<p className="alldone">Nothing is waiting for you right now.</p>)}
+  <div className="wb-body">{role&&(tasks.length?<ul className="todo">{Array.from(new Set(tasks.map(x=>x.area))).map(area=><li key={area}><span className={'area area-'+area.toLowerCase()}>{area}</span><span className="grow todolinks">{tasks.filter(x=>x.area===area).map(x=><button className="soft small" key={x.text} title={x.button} onClick={()=>x.week?openFooding(x.week):go(...x.where!)}>{x.text} <ChevronRight size={14}/></button>)}</span></li>)}</ul>:<p className="alldone">Nothing is waiting for you right now.</p>)}
    {accounts&&issue&&<p role="alert">Could not load expense exceptions. {issue}</p>}
    {quick.length>0&&<div className="quick"><small className="muted">Start something new:</small>{quick.map(([t,w])=><button key={t} className="textbtn small" onClick={()=>go(...w)}>{t}</button>)}</div>}</div>
  </section></>;
