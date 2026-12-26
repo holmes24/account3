@@ -1,7 +1,7 @@
 import {scanifyTeam} from './scanify-team';
 import React,{useEffect,useState} from 'react';
 import {Download,DatabaseZap,PlugZap,Upload,ArrowRight} from 'lucide-react';
-import {api} from './lib';
+import {api,FIN} from './lib';
 import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,stamp} from './workbench';
 
 const kinds:any={property_counts:'Plate counts',fe_work:'FE work',employees:'Employees',ulbs:'ULB list'};
@@ -118,7 +118,7 @@ function HiringType({row,app,reload}:any){
 function Identities({s}:any){
  const [app,A]=useState('');const [employees,,loadE]=useLoad<any[]>(app?'scanify/employees?app_id='+app:null,[app]);const [ids,,loadI]=useLoad<any[]>(app?'scanify/identities?app_id='+app:null,[app]);
  const [form,F]=useState<any>(null),[err,E]=useState('');
- const people=(s.people||[]).filter(p=>!['Accounts','Signatory','Auditor'].includes(p.role));
+ const people=(s.people||[]).filter(p=>![...FIN,'Auditor'].includes(p.role));
  return <div className="wb-grid"><Section title="Scanify employees" sub="Names ending in FE are FE workers. All others are regular workers.">
   <UlbPicker value={app} onChange={v=>A(v)}/>
   {app&&<DataTable rows={employees||[]} cols={[{key:'qr_emp_id',label:'ID',num:true},{key:'name',label:'Name in Scanify',render:r=><>{r.name}{r.duplicate_name&&<small className="warn block">same name as another ID</small>}</>},...workerColumns(app,loadE),{key:'last_seen',label:'Last seen',render:r=>stamp(r.last_seen)},{key:'missing_since',label:'Status',render:r=>r.missing_since?<Pill v="No longer listed"/>:<Pill v="Current"/>},{key:'act',label:'',render:r=><button className="soft small" onClick={()=>F({qr_emp_id:r.qr_emp_id,scanify_name:r.name,relation:'Works under this ID',effective_from:'',actual_name:'',person:'',note:''})}>Set who really works</button>}]}/>}

@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ChevronLeft,ChevronRight,Download,Plus,Upload} from 'lucide-react';
-import {api,Modal,sum} from './lib';
+import {api,Modal,sum,FIN} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
@@ -51,7 +51,7 @@ export function WeeklyList({user,week,setWeek}:any){
  const [d,err,load]=useLoad<any>('weekly-fooding?week_start='+week,[week]);
  const [ticked,T]=useState<number[]>([]),[ask,Ask]=useState<Act|null>(null),[note,N]=useState(''),[box,B]=useState<any>(null),[msg,M]=useState(''),[show,S]=useState('Everyone');
  useEffect(()=>{T([]);Ask(null);M('');B(null);S('Everyone')},[week]);
- const finance=['Accounts','Signatory'].includes(user?.role),coordinator=user?.role==='PCS';
+ const finance=FIN.includes(user?.role),coordinator=user?.role==='PCS';
  const items:any[]=d?.items||[];
  const chosen=items.filter(r=>ticked.includes(r.id));
  const acts=coordinator?COORDINATOR:finance?[...(user.role==='Signatory'?[SIGN]:[]),...ACCOUNTS]:[];
@@ -186,7 +186,7 @@ function UploadList({week,close,saved}:any){
 
 /** Only the people on this list get fooding. */
 export function FoodingStaff({user}:any){
- const finance=['Accounts','Signatory'].includes(user?.role);
+ const finance=FIN.includes(user?.role);
  const [old,O]=useState(false),[edit,E]=useState<any>(null),[msg,M]=useState('');
  const [d,err,load]=useLoad<any>('weekly-fooding/staff?archived='+old,[old]);
  const saved=async(text:string)=>{E(null);M(text);await load()};

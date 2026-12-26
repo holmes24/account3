@@ -13,7 +13,7 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
   {title:'Type in the paper bill',text:'Press “Enter bill”. Type the supervisor and PC names; new names are added for you.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
   {title:'Compare with the supervisor’s Excel',text:'Upload their sheet; each line is matched by date, category and amount.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
   {title:'Settle and send for checking',text:'Open the sheet, enter cuts and advances, then press “Send for checking”.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
-  {title:'Check, review and approve',text:'First check, second check, coordinator, then Signatory. Each should take no more than 3 working days.',go:['Approvals'],label:'Approvals'},
+  {title:'Check, review and approve',text:'Expenses: first check, second check, coordinator, then Signatory. Wages and advances skip the coordinator. Each should take no more than 3 working days.',go:['Approvals'],label:'Approvals'},
  ]},
  {h:'3. Wages',when:'Weekly, usually Wednesday',steps:[
   {title:'Get counts from Scanify',text:'Choose the ULB and the dates.',go:['Scanify Data'],label:'Scanify counts'},
@@ -33,9 +33,10 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
  ]},
 ];
 const ROLES=[
- ['Project manager / PC','Sends field sheets and bills, confirms wage sheets when asked, and follows what is approved and paid on the Home and Payments pages.'],
- ['Accountant','Types in supervisor bills, compares uploaded sheets, makes wage sheets, saves bank details and records payments.'],
- ['Finance / Signatory','Approves wage sheets, supervisor expense sheets and expense limits on Approvals and Settings, and decides what is paid.'],
+ ['Accounts','Types in bills, makes wage sheets and asks for advances. Makes the first check. After approval, adds bank details, pays (bank transfer, UPI, cash) and records the reference.'],
+ ['Verifier','Makes the second check: verifies each sheet, corrects it and finalises it for the Signatory. Can send it back to the first check with the reason. Cannot pay or change bank details.'],
+ ['Coordinator (PC)','Reviews the expense sheets of their own supervisors, answers questions on wage sheets, approves weekly fooding and asks for advances.'],
+ ['Signatory','Gives the final approval for advances, expenses and wages. Can hold one worker’s pay, ask the coordinator, or send a sheet back with the reason.'],
  ['Analyser / auditor','Reads reports on the Reports page and checks “Who did what”. Can download Excel and PDF but cannot change records.'],
 ];
 const WORDS=[
@@ -59,7 +60,16 @@ const CASES=[
 ];
 /** One closed row for reading more; the weekly steps stay open above it. */
 function More({title,sub,rows,children}:any){return <details className="panel fold"><summary>{title}</summary><div className="wb-body">{sub&&<p className="muted">{sub}</p>}<dl className="guideList">{rows.map(([k,v]:any)=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{children}</div></details>}
+const TEAM_FLOW=[
+ {title:'Look over expense sheets',text:'After the second check a sheet comes to you. Open it, see every bill, write a remark for any bill not submitted, then finish your review.',go:['Expenses'],label:'Expenses'},
+ {title:'Answer questions',text:'Accounts, the Verifier or the Signatory can ask you about a sheet. The question is on your Home page.',go:['Overview'],label:'Home'},
+ {title:'Approve weekly fooding',text:'Tick your people, then approve or hold them for the week.',go:['Fooding'],label:'Fooding'},
+ {title:'Ask for an advance',text:'Choose who needs it, the amount, the reason and the date. You can follow it until it is paid.',go:['Advances'],label:'Advances'},
+ {title:'See wage sheets',text:'Wage sheets of your ULBs, and where each one is now. They do not wait for you.',go:['Wages'],label:'Wages'},
+];
 export function GettingStarted({go,role}:any){
+ if(role==='PCS')return <section className="panel wb-section"><header className="wb-head"><div><h2>Your work as a coordinator</h2><p className="muted">Click a step to open its page.</p></div></header>
+  <div className="guideFlow">{TEAM_FLOW.map(st=><button key={st.title} className="guideStep" onClick={()=>go(...st.go)}><b>{st.title}</b><small>{st.text}</small><span className="linklike">{st.label} <ChevronRight size={13}/></span></button>)}</div></section>;
  return <>
   <section className="panel wb-section"><header className="wb-head"><div><h2>Your week in FieldLedger</h2><p className="muted">Follow the steps in order. Click a step to open its page.</p></div></header>
    <div className="guideFlow">{FLOW.map(g=><div className="guideCol" key={g.h}><div className="guideHead"><b>{g.h}</b><small>{g.when}</small></div>

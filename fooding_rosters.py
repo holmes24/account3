@@ -5,7 +5,7 @@ from decimal import Decimal
 from io import BytesIO
 
 from accounts import allow_doc, finance, sign
-from database import amount, clean, day, fmt, insert, now, one, require, rows
+from database import FINANCE, amount, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fooding_roster(
@@ -21,7 +21,7 @@ CREATE INDEX IF NOT EXISTS ix_fooding_week ON fooding_roster(week_start,ulb,stat
 MEALS = ("breakfast", "lunch", "dinner")
 
 def _visible(u, roster):
-    return u["role"] in {"Accounts", "Signatory"} or roster["person"] == u["id"] or roster["pcs"] == u["id"]
+    return u["role"] in FINANCE or roster["person"] == u["id"] or roster["pcs"] == u["id"]
 
 def _hydrate(db, roster):
     data = dict(roster)
@@ -41,7 +41,7 @@ def list_rosters(db, u, week_start=""):
     sql = "SELECT * FROM fooding_roster"
     args = ()
     where = ""
-    if u["role"] not in {"Accounts", "Signatory"}:
+    if u["role"] not in FINANCE:
         where = " WHERE (person=? OR pcs=?)"
         args = (u["id"], u["id"])
     if week_start:

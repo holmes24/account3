@@ -15,7 +15,8 @@ import re
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
+from accounts import payer
+from database import FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entry_book(id INTEGER PRIMARY KEY, ulb TEXT NOT NULL, staff TEXT NOT NULL, book_no TEXT NOT NULL,
@@ -29,7 +30,6 @@ CREATE TABLE IF NOT EXISTS backdated_plates(id INTEGER PRIMARY KEY, ulb TEXT NOT
   decide_note TEXT NOT NULL DEFAULT '', paid_on TEXT, reference TEXT NOT NULL DEFAULT '', paid_from TEXT NOT NULL DEFAULT '',
   author INTEGER REFERENCES person, created TEXT NOT NULL);
 """
-FINANCE = {"Accounts", "Signatory"}
 
 
 BANK_COLUMNS = {"beneficiary": "INTEGER REFERENCES beneficiary", "paid_holder": "TEXT NOT NULL DEFAULT ''",
@@ -215,7 +215,7 @@ def decide_backdated(db, u, bid, p):
                    ("Approved" if act == "approve" else "Rejected", u["id"], now(), note, bid))
         event = "Approved" if act == "approve" else f"Rejected: {note}"
     elif act == "bank":
-        _fin(u)
+        payer(u)
         require(r["status"] in ("Waiting for approval", "Approved"), f"This entry is {r['status'].lower()}; its bank account cannot change.")
         kid = p.get("beneficiary") or None
         if kid:
@@ -228,12 +228,12 @@ def decide_backdated(db, u, bid, p):
             event = "Bank account removed"
         db.execute("UPDATE backdated_plates SET beneficiary=? WHERE id=?", (kid, bid))
     elif act == "paid":
-        _fin(u)
+        payer(u)
         from wage_payments import _paid_on, _utr
         _pay(db, u, r, _utr(p.get("reference")), _paid_on(p.get("paid_on") or date.today().isoformat()), clean(p.get("paid_from"), 60), "Manual")
         return dict(id=bid)
     elif act == "unpay":
-        _fin(u)
+        payer(u)
         require(r["status"] == "Paid", "This entry is not marked paid.")
         require(len(note) >= 3, "Give the reason (for example: returned by bank, wrong account).")
         db.execute("UPDATE backdated_plates SET status='Approved',paid_on=NULL,reference='',paid_from='',paid_holder='',paid_account='',paid_ifsc='',"
@@ -309,7 +309,7 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     from bank_details import merged, _num
-    _fin(u)
+    payer(u)
     items = backdated(db, u, ulb, "Approved")["items"]
     require(items, "No approved back-dated plates are waiting to be paid.")
     paid_from, remark = clean(paid_from, 60), clean(remark, 60) or "BACK-DATED PLATES"
@@ -427,7 +427,7 @@ def import_sheet(db, u, document, default_paid_on="", default_paid_from="", comm
     """Read UTRs from the filled back-dated plates bank sheet. Preview first; commit marks the ready rows paid."""
     from accounts import allow_doc
     from database import DATA
-    _fin(u)
+    payer(u)
     doc = allow_doc(db, u, document)
     ready, skipped = [], []
     for rec in _read_bank_sheet((DATA / "files" / doc["digest"]).read_bytes()):

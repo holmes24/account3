@@ -1,7 +1,7 @@
 """Accounts review batches group existing payables. Recording an actual transfer remains a separate action."""
 from decimal import Decimal
 from database import audit, balances, claim_totals, clean, fmt, insert, now, one, require, rows
-from accounts import finance, sign, check_wage_payment
+from accounts import finance, payer, sign, check_wage_payment
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS payment_batch(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -52,7 +52,7 @@ def batches(db,u):
     return result
 
 def create_batch(db,u,p):
-    finance(u)
+    payer(u)
     name=clean(p.get("name")); items=p.get("claims",[])
     require(name and isinstance(items,list) and 0<len(items)<=200,"Name the batch and choose up to 200 approved claims.")
     require(len(items)==len(set(map(str,items))),"A claim can appear only once in a batch.")
@@ -68,7 +68,7 @@ def create_batch(db,u,p):
     return bid
 
 def change_batch(db,u,bid,p):
-    finance(u); b=one(db,"SELECT * FROM payment_batch WHERE id=?",(bid,))
+    payer(u); b=one(db,"SELECT * FROM payment_batch WHERE id=?",(bid,))
     target=p.get("status"); note=clean(p.get("note"));current=b["status"]
     require(b["version"]==p.get("version"),"This batch changed. Reload before reviewing.")
     allowed={STEPS[current]} if current in STEPS else set()

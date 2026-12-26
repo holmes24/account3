@@ -1,11 +1,17 @@
-"""Checking stages, remarks and review time limits for wage sheets and field supervisor expense sheets.
+"""Checking stages, remarks and review time limits for advances, wage sheets and field supervisor expense sheets.
 
-The office process (charan's "Process New implements" sheet, Dec 2026):
+The office process (the office's process sheet of 26 Dec 2026):
 
-    Sent for checking -> First check -> Second check -> Coordinator review -> Signatory approval -> Accounts pays
+    Advances   First check -> Second check -> Signatory approval -> Accounts pays
+    Expenses   First check -> Second check -> Coordinator review -> Signatory approval -> Accounts pays
+    Wages      First check -> Second check -> Signatory approval -> Accounts pays
+               (the Signatory asks the coordinator a question on the sheet when something is unclear)
 
-* First and second check are done by Accounts (a Signatory may also do them). The second check must be a
-  different person from the first, except in local expense testing or when a Signatory checks wages.
+* The first check is done by Accounts, the second check (verify and finalise) by the Verifier. While nobody has a
+  Verifier login, a second person in Accounts does it. A Signatory may stand in for either check.
+  The second check must be a different person from the first, except in local expense testing or when a
+  Signatory checks wages or an advance.
+* The person checking can send a sheet back one step with the reason; only the later checks are done again.
 * Coordinator review is done by the sheet's coordinator with their own login, or recorded by Accounts on
   the coordinator's behalf with what the coordinator said (many coordinators have no login yet).
   A sheet with no coordinator skips this stage.
@@ -26,7 +32,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from database import DATA, clean, day, fmt, insert, now, one, require, rows
+from database import DATA, FINANCE, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_step(id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, stage TEXT NOT NULL,
@@ -43,7 +49,7 @@ CREATE TABLE IF NOT EXISTS review_holiday(id INTEGER PRIMARY KEY, day TEXT NOT N
 CREATE INDEX IF NOT EXISTS ix_review_holiday ON review_holiday(day);
 """
 
-WAGE, EXPENSE = "wage_comparison", "fs_expense_sheet"
+WAGE, EXPENSE, ADVANCE = "wage_comparison", "fs_expense_sheet", "fs_advance_ask"
 
 
 def single_checker_test(entity):
@@ -54,17 +60,30 @@ def separate_checker(entity, u):
     return not single_checker_test(entity) and (entity == EXPENSE or u["role"] != "Signatory")
 
 
-ENTITIES = {WAGE, EXPENSE}
+ENTITIES = {WAGE, EXPENSE, ADVANCE}
 CHECKS = ["First check", "Second check"]
 COORD = "Coordinator review"
 SIGN = "Signatory approval"
 # CHECKED is a note of what was checked: saved against the current stage, sends no notice and never blocks approval.
 CHECKED = "Checked, OK (note only)"
-REMARK_KINDS = [CHECKED, "Query", "Pending", "Hold", "Rate change", "Deduction to make", "Reverse a deduction", "Other"]
+ASK = "Question for coordinator"
+REMARK_KINDS = [CHECKED, "Query", ASK, "Pending", "Hold", "Rate change", "Deduction to make", "Reverse a deduction", "Other"]
 NOT_OPEN = "('Closed','Note')"
 LIMIT_DAYS = 3
 IST = timezone(timedelta(hours=5, minutes=30))
-FINANCE = {"Accounts", "Signatory"}
+
+
+def logins(db):
+    """The kinds of login somebody has. A step whose own login does not exist yet falls to Accounts or the Signatory."""
+    return {r[0] for r in db.execute("SELECT DISTINCT p.role FROM person p JOIN account a ON a.person=p.id")}
+
+
+def duties(db, u):
+    """Which steps are this person's own job: decides their home page, menu and what is counted as their turn."""
+    have, role = logins(db), u["role"]
+    accounts = role == "Accounts" or (role == "Signatory" and "Accounts" not in have)
+    return dict(check=accounts, pay=accounts, approve=role == "Signatory", coordinate=role == "PCS",
+                verify=role == "Verifier" or ("Verifier" not in have and role in ("Accounts", "Signatory")))
 
 
 def migrate(db):
@@ -137,6 +156,9 @@ def _ddmm(d):
 def sheet(db, entity, eid):
     """Plain facts about a wage sheet or an expense sheet, the same shape for both."""
     require(entity in ENTITIES, "Unknown sheet.")
+    if entity == ADVANCE:
+        import advance_requests
+        return advance_requests.facts(db, eid)
     if entity == WAGE:
         c = one(db, "SELECT w.*,p.name pcs_name FROM wage_comparison w LEFT JOIN person p ON p.id=w.pcs WHERE w.id=?", (eid,))
         in_review = c["status"] in ("Submitted", "Coordinator confirmed")
@@ -166,7 +188,7 @@ def steps(db, entity, eid):
 
 
 def stages_for(info):
-    return CHECKS + ([COORD] if info["coordinator"] else []) + [SIGN]
+    return CHECKS + ([COORD] if info["coordinator"] and info["entity"] == EXPENSE else []) + [SIGN]
 
 
 def current_stage(db, entity, eid, info=None):
@@ -209,6 +231,9 @@ def _log(db, u, entity, eid, event, detail):
     if entity == WAGE:
         db.execute("UPDATE wage_comparison SET version=version+1,modified=? WHERE id=?", (now(), eid))
         db.execute("INSERT INTO audit(actor,event,entity,entity_id,detail,time) VALUES(?,?,?,?,?,?)", (u["id"], event, WAGE, eid, detail, now()))
+    elif entity == ADVANCE:
+        db.execute("UPDATE fs_advance_ask SET version=version+1,modified=? WHERE id=?", (now(), eid))
+        db.execute("INSERT INTO audit(actor,event,entity,entity_id,detail,time) VALUES(?,?,?,?,?,?)", (u["id"], event, ADVANCE, eid, detail, now()))
     else:
         import supervisor_expenses as se
         db.execute("UPDATE fs_expense_sheet SET version=version+1,modified=? WHERE id=?", (now(), eid))
@@ -272,25 +297,31 @@ def review_expenses(db, u, eid, info, stage, payload):
     return proposed
 
 
-def _may_check(db, u, entity, eid, stage):
-    require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
+def may_check(db, u, entity, eid, stage):
+    require(u["role"] in FINANCE, "An Accounts, Verifier or Signatory login is needed for checking.")
+    if stage == "First check":
+        require(u["role"] != "Verifier", "The first check is done by Accounts. It comes to you after that.")
+    elif u["role"] == "Accounts" and not single_checker_test(entity):
+        require("Verifier" not in logins(db), "The second check is done by the Verifier.")
     if stage == "Second check" and separate_checker(entity, u):
         first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
-        require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
+        require(not first or first["person"] != u["id"], "You did the first check. Someone else must do the second check.")
 
 
 def save_edits(db, u, eid, p):
     """Save corrections typed into the expense lines while a sheet is being checked. The check itself stays open."""
     import supervisor_expenses as se
-    from supervisor_payments import _bump
+    from supervisor_payments import _bump, guard_over_taken, over_taken
     stage = current_stage(db, EXPENSE, eid)
     require(stage in CHECKS, "This sheet is not at first or second check. Return it to draft to change a bill.")
     info = require_stage(db, EXPENSE, eid, stage)
-    _may_check(db, u, EXPENSE, eid, stage)
+    may_check(db, u, EXPENSE, eid, stage)
     before, proposal = expense_review(db, eid)
     require(not proposal, "The coordinator proposed deductions. Decide them under Checking first.")
     require(p.get("edits"), "Nothing was changed.")
+    was = over_taken(db, se.detail(db, u, eid))
     review_expenses(db, u, eid, info, stage, dict(edits=p["edits"], version=p.get("version")))
+    guard_over_taken(db, u, eid, was)
     after = {x["id"]: x for x in se._lines(db, eid)}
     changed = [dict(before=se._describe(x), after=se._describe(after[x["id"]])) for x in before if se._describe(x) != se._describe(after[x["id"]])]
     if changed:
@@ -309,11 +340,12 @@ def record(db, u, entity, eid, p):
         require(int(p["version"]) == int(info["version"]), "This sheet changed since you opened it. Reload and try again.")
     on_behalf = ""
     if stage in CHECKS:
-        _may_check(db, u, entity, eid, stage)
+        may_check(db, u, entity, eid, stage)
     else:
         own = u["role"] == "PCS" and info["coordinator"] == u["id"]
         if not own:
-            require(u["role"] in FINANCE, "Only the sheet's coordinator, or Accounts on their behalf, can record the coordinator review.")
+            require(may_record_for_coordinator(db, u, info),
+                    f"This step is for {info['coordinator_name'] or 'the coordinator'}. Only Accounts can write down what they said on a call.")
             require(len(note) >= 3, f"Write what {info['coordinator_name'] or 'the coordinator'} said (for example: checked on call, OK to pay).")
             on_behalf = info["coordinator_name"] or "Coordinator"
         else:
@@ -321,16 +353,84 @@ def record(db, u, entity, eid, p):
         if entity == WAGE:
             db.execute("UPDATE wage_comparison SET status='Coordinator confirmed',confirmed_by=?,confirmed=?,confirm_note=? WHERE id=?",
                        (u["id"], now(), (f"Recorded by {u['name']} for {on_behalf}: " if on_behalf else "") + note, eid))
-    proposal = review_expenses(db, u, eid, info, stage, p) if entity == EXPENSE else {}
+    proposal = {}
+    if entity == EXPENSE:
+        import supervisor_expenses as se
+        import supervisor_payments as sp
+        reader = dict(u, role="Auditor")
+        was = sp.over_taken(db, se.detail(db, reader, eid))
+        proposal = review_expenses(db, u, eid, info, stage, p)
+        sp.guard_over_taken(db, reader, eid, was)
+    if entity == EXPENSE and stage in CHECKS:
+        missing = _bills_unexplained(db, eid)
+        require(not missing, f"Write why the bill is not submitted: {', '.join(missing[:4])}" + (f" and {len(missing) - 4} more" if len(missing) > 4 else "")
+                + ". Press “Write the reason” on the line.")
     insert(db, "review_step", entity=entity, entity_id=eid, stage=stage, person=u["id"], at=now(), note=note, on_behalf=on_behalf, proposal=json.dumps(proposal))
     who = f"{u['name']} for {on_behalf}" if on_behalf else u["name"]
     _log(db, u, entity, eid, f"{stage} done", f"{stage} by {who}" + (f": {note}" if note else ""))
     return dict(id=eid, stage=current_stage(db, entity, eid))
 
 
-def add_step(db, u, entity, eid, stage, note):
-    """Used by the old coordinator Confirm on wage sheets, which already writes its own history."""
-    insert(db, "review_step", entity=entity, entity_id=eid, stage=stage, person=u["id"], at=now(), note=note)
+def may_record_for_coordinator(db, u, info):
+    """A coordinator with a login reviews the sheet themself. Only Accounts may write down a telephone answer."""
+    return u["role"] in FINANCE and (duties(db, u)["check"] or not _has_login(db, info["coordinator"]))
+
+
+def may_hold(db, u, eid):
+    """An amount can be held back by whoever has the sheet now: first check, second check or final approval."""
+    info = sheet(db, EXPENSE, eid)
+    at = current_stage(db, EXPENSE, eid, info)
+    return bool(u["role"] in FINANCE and at and at != COORD and is_turn(db, u, EXPENSE, info, at, steps(db, EXPENSE, eid), duties(db, u)))
+
+
+def _bills_unexplained(db, eid):
+    """Lines whose bill is still to come and nobody wrote why."""
+    import supervisor_expenses as se
+    return [f"{_ddmm(x['date'])} {x['description'] or ', '.join(x['amounts'])}".strip() for x in se._lines(db, eid)
+            if x["details"].get("bill_pending") and not str(x["details"].get("bill_note") or "").strip()]
+
+
+SENT_BACK = "Sent back to "
+
+
+def back_to(db, u, entity, eid, info=None):
+    """The step this person can send the sheet back to, or None."""
+    info = info or sheet(db, entity, eid)
+    at = current_stage(db, entity, eid, info)
+    if at == SIGN:
+        return CHECKS[1] if u["role"] == "Signatory" else None
+    if at == COORD:
+        return CHECKS[1] if u["role"] == "PCS" and info["coordinator"] == u["id"] else None
+    if at == CHECKS[1]:
+        try:
+            may_check(db, u, entity, eid, at)
+        except ValueError:
+            return None
+        return CHECKS[0]
+    return None
+
+
+def send_back(db, u, entity, eid, p):
+    """One step back with the reason: the checks before it stay done."""
+    info = sheet(db, entity, eid)
+    target = back_to(db, u, entity, eid, info)
+    require(target, "This sheet is not with you, so you cannot send it back.")
+    if p.get("version") is not None:
+        require(int(p["version"]) == int(info["version"]), "This sheet changed since you opened it. Reload and try again.")
+    note = clean(p.get("note"), 500)
+    require(len(note) >= 3, "Write what must be corrected.")
+    again = (CHECKS + [COORD])[CHECKS.index(target):]
+    db.execute(f"UPDATE review_step SET void=?,void_reason=? WHERE entity=? AND entity_id=? AND void IS NULL AND stage IN ({','.join('?' * len(again))})",
+               (now(), f"{SENT_BACK}{target.lower()} by {u['name']}: {note}", entity, eid, *again))
+    if entity == WAGE:
+        db.execute("UPDATE wage_comparison SET status='Submitted',confirmed_by=NULL,confirmed=NULL,confirm_note='' WHERE id=?", (eid,))
+    _log(db, u, entity, eid, f"{SENT_BACK}{target.lower()}", note)
+    return dict(id=eid, stage=target)
+
+
+def _sent_back(db, entity, eid, at):
+    r = db.execute("SELECT void,void_reason FROM review_step WHERE entity=? AND entity_id=? AND void IS NOT NULL ORDER BY void DESC,id DESC LIMIT 1", (entity, eid)).fetchone()
+    return dict(text=r["void_reason"], at=r["void"]) if r and at and r["void_reason"].startswith(f"{SENT_BACK}{at.lower()} ") else None
 
 
 def void(db, entity, eid, reason):
@@ -360,6 +460,7 @@ def add_remark(db, u, entity, eid, p):
     require(kind in REMARK_KINDS, "Choose what kind of remark this is.")
     text = clean(p.get("text"), 1000)
     require(len(text) >= 3, "Type the remark.")
+    require(kind != ASK or info["coordinator"], "This sheet has no coordinator to ask.")
     note_only = kind == CHECKED
     stage = (current_stage(db, entity, eid, info) or "") if note_only else ""
     rid = insert(db, "review_remark", entity=entity, entity_id=eid, row_ref=clean(p.get("row_ref"), 200), kind=kind, text=text,
@@ -377,6 +478,8 @@ def reply_remark(db, u, rid, p):
     require(r["status"] not in ("Closed", "Note"), "This remark is already closed." if r["status"] == "Closed" else "A check note needs no answer.")
     info = sheet(db, r["entity"], r["entity_id"])
     require(u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"]), "An Accounts login is needed to answer a remark.")
+    require(r["kind"] != ASK or info["coordinator"] == u["id"] or may_record_for_coordinator(db, u, info),
+            f"This question is for {info['coordinator_name'] or 'the coordinator'}. Only Accounts can write down what they said on a call.")
     text = clean(p.get("text"), 1000)
     require(len(text) >= 2, "Type the answer.")
     db.execute("UPDATE review_remark SET status='Answered',reply=?,reply_by=?,reply_at=? WHERE id=?", (text, u["id"], now(), rid))
@@ -422,22 +525,29 @@ def state(db, u, entity, eid):
     if at:
         prior = [s["at"] for s in done]
         since = max(prior) if prior else info["submitted_at"]
-    can = dict(single_checker_test=single_checker_test(entity), check=u["role"] in FINANCE and at in CHECKS,
-               coordinator=at == COORD and (u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"])),
+    can = dict(single_checker_test=single_checker_test(entity), check=False, back=back_to(db, u, entity, eid, info),
+               coordinator=at == COORD and (may_record_for_coordinator(db, u, info) or (u["role"] == "PCS" and info["coordinator"] == u["id"])),
+               hold=entity == EXPENSE and may_hold(db, u, eid), answer_call=duties(db, u)["check"],
                approve=u["role"] == "Signatory" and at == SIGN,
                remark=u["role"] in FINANCE or u["role"] == "PCS")
-    if at == "Second check" and separate_checker(entity, u):
-        first = by_stage.get("First check")
-        if first and first["person"] == u["id"]:
-            can["check"] = False
-            can["why_not"] = "You did the first check. Someone else must do the second check."
+    if u["role"] in FINANCE and at in CHECKS:
+        try:
+            may_check(db, u, entity, eid, at)
+            can["check"] = True
+        except ValueError as e:
+            can["why_not"] = str(e)
     editable, proposal = [], {}
     if entity == EXPENSE and (can["check"] or can["coordinator"]):
         lines, proposal = expense_review(db, eid)
         editable = [dict(id=x["id"], date=x["date"], description=x["description"], amounts=x["amounts"],
                          payment_mode=x["payment_mode"], details={key:x["details"].get(key,{}) for key in ("category_qr","category_modes")},
                          cuts=x["details"].get("cuts", {})) for x in lines]
-    return dict(editable=editable, proposal=proposal, sheet=info, stages=plan, stage=at, timing=_late(db, info, at, since) if at else None,
+    who = dict(people=people(db, entity, info, done), turn=bool(at) and is_turn(db, u, entity, info, at, done, duties(db, u)),
+               coordinator_login=_has_login(db, info["coordinator"]))
+    mine = [(r, _remark_action(db, u, info, r, duties(db, u))) for r in rows(db, "SELECT r.*,coalesce(p.name,'') by_name FROM review_remark r LEFT JOIN person p ON p.id=r.person "
+            "WHERE r.entity=? AND r.entity_id=? AND r.status NOT IN " + NOT_OPEN + " ORDER BY r.id", (entity, eid))]
+    who["to_do"] = next((dict(action=a, by=r["by_name"], text=r["text"]) for r, a in mine if a), None)
+    return dict(**who, editable=editable, proposal=proposal, sheet=info, sent_back=_sent_back(db, entity, eid, at), stages=plan, stage=at, timing=_late(db, info, at, since) if at else None,
                 remarks=remarks(db, entity, eid), open_remarks=open_remarks(db, entity, eid), can=can, kinds=REMARK_KINDS)
 
 
@@ -449,16 +559,42 @@ def _review_sheets(db):
         out.append((WAGE, cid))
     for (sid,) in db.execute("SELECT id FROM fs_expense_sheet WHERE status='Submitted'").fetchall():
         out.append((EXPENSE, sid))
+    for (aid,) in db.execute("SELECT id FROM fs_advance_ask WHERE status='Submitted'").fetchall():
+        out.append((ADVANCE, aid))
     return out
 
 
-def _who_acts(stage):
-    return {"First check": "Accounts", "Second check": "Accounts", COORD: "Coordinator", SIGN: "Signatory"}.get(stage, "Accounts")
+def _who_acts(stage, have=()):
+    return {"First check": "Accounts", "Second check": "Verifier" if "Verifier" in have else "Accounts", COORD: "Coordinator", SIGN: "Signatory"}.get(stage, "Accounts")
+
+
+def _names(db, role, but=0):
+    return [r["name"] for r in rows(db, "SELECT p.name FROM person p JOIN account a ON a.person=p.id WHERE p.role=? AND p.id!=? ORDER BY p.name", (role, but))]
+
+
+def people(db, entity, info, done):
+    """Who can do each step, by name, so the screen can say who has the sheet now and who is next."""
+    accounts, first = _names(db, "Accounts") or _names(db, "Signatory"), next((s["person"] for s in done if s["stage"] == CHECKS[0]), 0)
+    second = _names(db, "Verifier") or _names(db, "Accounts", first) or _names(db, "Signatory", first)
+    return {CHECKS[0]: accounts, CHECKS[1]: second, COORD: [info["coordinator_name"]] if info["coordinator_name"] else [],
+            SIGN: _names(db, "Signatory"), "Payment": accounts}
+
+
+def is_turn(db, u, entity, info, at, done, my):
+    """This step is this person's own job now. A coordinator without a login is asked by Accounts, who write down the answer."""
+    if at == CHECKS[1] and separate_checker(entity, u) and any(s["stage"] == CHECKS[0] and s["person"] == u["id"] for s in done):
+        return False
+    return bool((at == CHECKS[0] and my["check"]) or (at == CHECKS[1] and my["verify"]) or (at == SIGN and my["approve"])
+                or (at == COORD and (info["coordinator"] == u["id"] or (my["check"] and not _has_login(db, info["coordinator"])))))
+
+
+def _has_login(db, person):
+    return bool(person and db.execute("SELECT 1 FROM account WHERE person=?", (person,)).fetchone())
 
 
 def waiting(db, u):
-    """Sheets being checked, with their stage and how long they have waited."""
-    out = []
+    """Sheets being checked, with their stage, who did what so far and how long they have waited."""
+    out, have, my = [], logins(db), duties(db, u)
     for entity, eid in _review_sheets(db):
         info = sheet(db, entity, eid)
         if u["role"] == "PCS" and info["coordinator"] != u["id"]:
@@ -467,12 +603,11 @@ def waiting(db, u):
         done = steps(db, entity, eid)
         since = max([s["at"] for s in done] or [info["submitted_at"]])
         t = _late(db, info, at, since)
-        mine = (u["role"] in FINANCE and at in CHECKS) or (at == COORD and (u["role"] in FINANCE or info["coordinator"] == u["id"])) \
-            or (at == SIGN and u["role"] == "Signatory")
-        if at == "Second check" and separate_checker(entity, u) and any(s["stage"] == "First check" and s["person"] == u["id"] for s in done):
-            mine = False
+        mine = is_turn(db, u, entity, info, at, done, my)
         out.append(dict(entity=entity, id=eid, amount=info["amount"], title=info["title"], who=info["who"], kind=info["kind"], period_from=info["period_from"],
-                        period_to=info["period_to"], stage=at, by=_who_acts(at), coordinator_name=info["coordinator_name"], mine=mine,
+                        period_to=info["period_to"], stage=at, by=_who_acts(at, have), ulb=info["ulb"],
+                        done=[dict(stage=s["stage"], by=s["person_name"] + (f" for {s['on_behalf']}" if s["on_behalf"] else "")) for s in done],
+                        sent_back=_sent_back(db, entity, eid, at), coordinator_name=info["coordinator_name"], mine=mine,
                         open_remarks=open_remarks(db, entity, eid), **t))
     return out
 
@@ -491,10 +626,18 @@ def _late_drafts(db):
     return out
 
 
+def _remark_action(db, u, info, r, my):
+    """What this person has to do about an open remark, or nothing."""
+    answers = (info["coordinator"] == u["id"] or (my["check"] and not _has_login(db, info["coordinator"]))) if r["kind"] == ASK \
+        else my["check"] or my["verify"]
+    return ("Answer it" if r["status"] == "Open" and answers else
+            "Close it if the answer is fine" if r["status"] == "Answered" and (r["person"] == u["id"] or u["role"] == "Signatory") else "")
+
+
 def notices(db, u):
     """Open remarks and late or waiting reviews, for the bell at the top of every screen."""
     require(u["role"] in FINANCE or u["role"] in ("PCS", "Auditor"), "Sign in to see notices.")
-    items = []
+    items, my = [], duties(db, u)
     for r in rows(db, "SELECT r.*,coalesce(a.name,'') by_name FROM review_remark r LEFT JOIN person a ON a.id=r.person WHERE r.status NOT IN " + NOT_OPEN + " ORDER BY r.id DESC"):
         try:
             info = sheet(db, r["entity"], r["entity_id"])
@@ -502,19 +645,19 @@ def notices(db, u):
             continue
         if u["role"] == "PCS" and info["coordinator"] != u["id"] and r["person"] != u["id"]:
             continue
-        action = ("Answer it" if r["status"] == "Open" and u["role"] in FINANCE else
-                  "Close it if the answer is fine" if r["status"] == "Answered" and (r["person"] == u["id"] or u["role"] == "Signatory") else "")
+        action = _remark_action(db, u, info, r, my)
         items.append(dict(type="remark", entity=r["entity"], id=r["entity_id"], remark=r["id"], title=info["title"], who=info["who"],
                           period_from=info["period_from"], period_to=info["period_to"], kind=r["kind"], text=r["text"], row_ref=r["row_ref"],
                           status=r["status"], reply=r["reply"], by_name=r["by_name"], at=r["at"], action=action, mine=bool(action)))
     wait = waiting(db, u)
-    if u["role"] in FINANCE:
+    if my["check"]:
         wait += _late_drafts(db)
     for w in wait:
         if w["mine"] or w["late"]:
             items.append(dict(type="late" if w["late"] else "waiting", **w))
     import weekly_fooding
-    items = weekly_fooding.notices(db, u) + items
+    if u["role"] != "Verifier":  # weekly fooding has its own approval; the Verifier has no part in it
+        items = weekly_fooding.notices(db, u) + items
     return dict(items=items, count=sum(1 for i in items if i.get("mine") or i["type"] == "late"),
                 late=sum(1 for i in items if i["type"] == "late"), remarks=sum(1 for i in items if i["type"] == "remark"))
 
@@ -524,6 +667,7 @@ def notices(db, u):
 def summary(db, u, entity, eid):
     info = sheet(db, entity, eid)
     _require_sheet_access(u, info)
+    require(entity != ADVANCE, "Open the advance request itself.")
     reader = {"id": u["id"], "role": "Signatory", "name": u["name"]}
     if entity == WAGE:
         import wage_comparisons as wc
@@ -533,7 +677,8 @@ def summary(db, u, entity, eid):
             for y in line["payees"]:
                 items.append(dict(row=line["label"], name=y["name"], work=(f"{line['accepted_total']} plates" if line["basis"] == "Per plate" else
                                                                           f"{y['units']} days" if line["basis"] in ("Per day", "Per FE unit") else "Fixed"),
-                                  rate=y["rate"], amount=y["amount"], remarks=line["remarks"]))
+                                  rate=y["rate"], amount=y["amount"],
+                                  remarks=" · ".join(t for t in (y["hold_note"] and f"On hold: {y['hold_note']}", line["remarks"]) if t)))
         return dict(sheet=info, kind="Wages", items=items, total=c["total"], note=c["note"])
     import supervisor_expenses as se
     s = se.detail(db, reader, eid)
@@ -748,7 +893,10 @@ def set_faulty_bill(db, u, line_id, p):
         st = one(db, "SELECT status FROM fs_expense_sheet WHERE id=?", (x["sheet"],))["status"] or "Draft"
         require(st in ("Draft", "Submitted"), "This sheet is already approved. Return it to draft to change amounts.")
         require(d.get("bill_faulty"), "Mark the bill faulty first, with what is wrong.")
+        import supervisor_expenses as se
+        import supervisor_payments as sp
         import supervisor_settlement as ss
+        was = sp.over_taken(db, se.detail(db, u, x["sheet"]))
         amounts = json.loads(x["amounts"]) if isinstance(x.get("amounts"), str) else (x.get("amounts") or {})
         # The QR credit already reduces reimbursement. Keep the payment and cut only the unpaid portion.
         import supervisor_expenses as se
@@ -760,6 +908,7 @@ def set_faulty_bill(db, u, line_id, p):
                     d["cuts"][category] = fmt(unpaid)
         d["cut_reason"] = "Faulty bill, not paid: " + d["bill_faulty"].get("reason", "")
         db.execute("UPDATE fs_expense_line SET details=? WHERE id=?", (json.dumps(d), x["id"]))
+        sp.guard_over_taken(db, u, x["sheet"], was)
         ss._bump_history(db, u, x["sheet"], "Faulty bill not paid", f"{label}: cut ₹{fmt(sum((Decimal(str(v)) for v in d['cuts'].values()), Decimal(0)))} ({d['bill_faulty'].get('reason', '')})")
         return dict(id=x["sheet"])
     if p.get("faulty") in (False, 0, "0", "false", "no"):
@@ -919,6 +1068,11 @@ def build_router(user):
         with transaction() as db:
             return record(db, u, _entity(entity), eid, p)
 
+    @r.post("/{entity}/{eid}/back")
+    def post_back(entity: str, eid: int, p: dict, u=Depends(user)):
+        with transaction() as db:
+            return send_back(db, u, _entity(entity), eid, p)
+
     @r.post("/{entity}/{eid}/remarks")
     def post_remark(entity: str, eid: int, p: dict, u=Depends(user)):
         with transaction() as db:
@@ -928,6 +1082,6 @@ def build_router(user):
 
 
 def _entity(name):
-    e = {"wage": WAGE, "wages": WAGE, WAGE: WAGE, "expense": EXPENSE, "expenses": EXPENSE, EXPENSE: EXPENSE}.get(name)
+    e = {"wage": WAGE, "wages": WAGE, WAGE: WAGE, "expense": EXPENSE, "expenses": EXPENSE, EXPENSE: EXPENSE, "advance": ADVANCE, ADVANCE: ADVANCE}.get(name)
     require(e, "Unknown sheet.")
     return e

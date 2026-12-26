@@ -21,7 +21,8 @@ recorded here, or typed in from the paper file while older payments are not in t
 import json
 from decimal import Decimal, ROUND_HALF_UP
 
-from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
+from accounts import payer
+from database import FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fs_advance(id INTEGER PRIMARY KEY, supervisor INTEGER NOT NULL REFERENCES fs_supervisor, date TEXT NOT NULL,
@@ -175,7 +176,7 @@ def add_advance(db, u, p):
     """Money given to a supervisor before the expense sheet: an advance, or an expense paid at once ("Paid before bill")."""
     import supervisor_expenses as se
     import supervisor_payments as sp
-    se.writer(u)
+    payer(u)
     sup = one(db, "SELECT id,code,name FROM fs_supervisor WHERE id=?", (int(p.get("supervisor") or 0),))
     when = day(p.get("date") or "")
     amt = amount(str(p.get("amount") or "").replace(",", "").replace("₹", "").strip() or "0", positive=True)
@@ -243,7 +244,7 @@ def auto_adjust_period_advances(db, u, sheet_id):
 def edit_advance(db, u, aid, p):
     import supervisor_expenses as se
     import supervisor_payments as sp
-    se.writer(u)
+    payer(u)
     current = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
     require(not db.execute("SELECT 1 FROM fs_prior_settlement WHERE advance=?", (aid,)).fetchone(), "This advance has a prior settlement.")
     require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE advance=?", (aid,)).fetchone(), "Remove linked QR spending before changing this advance.")
@@ -284,7 +285,7 @@ def edit_advance(db, u, aid, p):
 
 def cancel_advance(db, u, aid, p):
     import supervisor_expenses as se
-    se.writer(u)
+    payer(u)
     a = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
     require(not a["cancelled"], "This advance is already cancelled.")
     require(not db.execute("SELECT 1 FROM fs_prior_settlement WHERE advance=?", (aid,)).fetchone(), "This advance has a prior settlement.")
@@ -315,7 +316,7 @@ def cancel_advance(db, u, aid, p):
 def recover_advance(db, u, aid, p):
     """The supervisor gives back advance money that was not spent (cash, GPay, bank)."""
     import supervisor_expenses as se
-    se.writer(u)
+    payer(u)
     a = one(db, "SELECT a.*,s.code,s.name FROM fs_advance a JOIN fs_supervisor s ON s.id=a.supervisor WHERE a.id=?", (aid,))
     require(not a["cancelled"], "This advance entry is cancelled.")
     left = _d(a["amount"]) - _advance_used(db, aid)
@@ -430,13 +431,16 @@ def figures(db, s, checks, light=False):
                 open_advance_total=fmt(sum((_d(a["outstanding"]) for a in open_adv), Decimal(0))))
 
 
-def _sheet_for_change(db, u, sheet_id, p):
+def _sheet_for_change(db, u, sheet_id, p, hold=False):
     import supervisor_expenses as se
     se.writer(u)
     s = se._sheet_row(db, sheet_id)
     if p.get("version") is not None:
         require(int(p["version"]) == s["version"], "This sheet changed since you opened it. Reload and try again.")
-    se.unlocked(s)
+    import review_flow
+    # While a sheet is being checked, the person who has it now may still hold an amount back.
+    if not (hold and s.get("status") == "Submitted" and review_flow.may_hold(db, u, sheet_id)):
+        se.unlocked(s)
     return s
 
 
@@ -451,7 +455,7 @@ def _bump_history(db, u, sheet_id, event, detail):
 def add_adjustment(db, u, sheet_id, p):
     """Adjust an advance against this sheet, or enter a company QR payment made directly."""
     import supervisor_expenses as se
-    s = _sheet_for_change(db, u, sheet_id, p)
+    s = _sheet_for_change(db, u, sheet_id, p, hold=p.get("kind") == "hold")
     kind = clean(p.get("kind"), 10)
     require(kind in KINDS, "Choose what to take off or add: advance, company QR payment, hold or release of a hold.")
     if kind == "oldbal":
@@ -507,7 +511,7 @@ def add_adjustment(db, u, sheet_id, p):
 
 def remove_adjustment(db, u, jid, p):
     j = one(db, "SELECT * FROM fs_adjust WHERE id=?", (jid,))
-    _sheet_for_change(db, u, j["sheet"], p)
+    _sheet_for_change(db, u, j["sheet"], p, hold=j["kind"] == "hold")
     require(not db.execute("SELECT 1 FROM fs_adjust WHERE hold_ref=?", (jid,)).fetchone(),
             "Part of this held amount is already released on a later sheet. Remove that release first.")
     require(not db.execute("SELECT 1 FROM fs_qr_entry q JOIN fs_expense_line l ON l.id=q.line WHERE q.advance=? AND l.sheet=?", (j["advance"], j["sheet"])).fetchone(),
@@ -610,7 +614,7 @@ def statement(db, u, supervisor):
     waiting = sum((_d(x["payable"]) for x in sheets if x["status"] in ("Draft", "Submitted")), Decimal(0))
     net = to_pay - outstanding
     return dict(supervisor=dict(id=sup["id"], code=sup["code"], name=sup["name"], phone=sup["phone"], ulb=sup["ulb"], pc_name=sup["pc_name"]),
-                receipts=receipts, history=history, wages=wages, qrs=qrs, breakdown=breakdown, can_write=u["role"] in ("Accounts","Signatory"),
+                receipts=receipts, history=history, wages=wages, qrs=qrs, breakdown=breakdown, can_write=u["role"] in FINANCE,
                 entries=entries, advances=[a for a in advs if not a["cancelled"]], sheets=sheets,
                 totals=dict(given=fmt(given), adjusted=fmt(adjusted), returned=fmt(returned), outstanding=fmt(outstanding),
                             overdue=fmt(sum((_d(a["outstanding"]) for a in advs if a["overdue"]), Decimal(0))),

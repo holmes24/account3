@@ -14,7 +14,7 @@ their assigned accounts. It is not a payment record: the actual transfer is reco
 """
 import re
 
-from accounts import finance
+from accounts import finance, payer
 from database import audit, clean, insert, now, one, require, rows
 
 COLUMNS = {
@@ -88,7 +88,7 @@ def listing(db, u, search=""):
 
 
 def create(db, u, p):
-    finance(u)
+    payer(u)
     holder = clean(p.get("name"), 200)
     require(holder, "Enter the account holder name as the bank shows it.")
     account, ifsc = _account(p.get("account_no")), _ifsc(p.get("ifsc"))
@@ -119,7 +119,7 @@ def update(db, u, bid, p):
       The corrected account is saved as new bank details, the old one is archived, and every wage
       sheet payee that used the old account moves to the corrected one.
     Returns the id that now holds the details."""
-    finance(u)
+    payer(u)
     old = one(db, "SELECT * FROM beneficiary WHERE id=?", (bid,))
     require(not old["archived"], "Restore these bank details before editing them.")
     changes = {}
@@ -175,7 +175,7 @@ def update(db, u, bid, p):
 
 def assign_payee(db, u, payee_id, p):
     """Attach saved bank details to a payee on a wage comparison, at any status. Amounts are unchanged."""
-    finance(u)
+    payer(u)
     payee = one(db, "SELECT y.*,l.comparison FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line WHERE y.id=?", (payee_id,))
     c = one(db, "SELECT id,status FROM wage_comparison WHERE id=?", (payee["comparison"],))
     require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (payee_id,)).fetchone(),
@@ -211,7 +211,7 @@ def suggestions(db, u, name="", code=""):
 
 def payees(db, u, cid):
     finance(u)
-    return rows(db, "SELECT y.id,y.name,y.amount,y.beneficiary,y.claim,l.label,l.position,l.book_ref,l.qr_emp_id,l.scanify_name,"
+    return rows(db, "SELECT y.id,y.name,y.amount,y.beneficiary,y.claim,y.hold_note,y.hold_by,l.label,l.position,l.book_ref,l.qr_emp_id,l.scanify_name,"
                     "b.name holder,b.bank,b.account_no,b.ifsc,b.employee_name,b.relation,b.pc_name,"
                     "w.id payment,w.paid_on,w.utr,w.paid_from,w.holder paid_holder,w.account_no paid_account "
                     "FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line LEFT JOIN beneficiary b ON b.id=y.beneficiary "
@@ -258,7 +258,7 @@ def _sheet_rows(db, u, cid, remark=""):
             hm, sl, dd = val("h", "m"), val("s", "l"), val("d")
         units = line["days"] if line["basis"] in ("Per day", "Per FE unit") else line["accepted_total"]
         qty = _num(units) if units not in (None, "") else ""
-        direct = [y for y in line["payees"] if not y["claim"]]
+        direct = [y for y in line["payees"] if not y["claim"] and not y["hold_note"]]  # a held worker is not on the bank sheet
         for i, y in enumerate(direct):
             b = banks[y["id"]]
             paid = bool(b["payment"])
@@ -595,11 +595,11 @@ def _write(title, subtitle, groups, paid_from, remark, period):
 
 def bank_sheet(db, u, cid, paid_from="", remark=""):
     """Bank payment sheet for one approved wage sheet. Not a payment record."""
-    finance(u)
+    payer(u)
     status = one(db, "SELECT status FROM wage_comparison WHERE id=?", (cid,))["status"]
     require(status == "Approved", "Approve the comparison before preparing its bank payment sheet.")
     c, items = _sheet_rows(db, u, cid, remark)
-    require(items, "Use the linked wage claims for payment.")
+    require(items, "Nobody on this sheet can be paid now: they are on hold, or paid through wage claims.")
     missing = [x["staff"] for x in items if x["missing"]]
     require(not missing, "Add bank details for: " + ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else ""))
     raw, total, n = _write(f"{c['wage_type'].upper()} - BANK PAYMENT SHEET",
@@ -613,7 +613,7 @@ def period_sheet(db, u, start, end, wage_type="", paid_from="", remark="", unpai
     """One bank payment sheet for every approved wage sheet whose work period lies within start..end.
     Payees still missing bank details are listed and highlighted, so nothing is silently left out."""
     from database import day
-    finance(u)
+    payer(u)
     start, end = day(start), day(end)
     require(start <= end, "Check the dates.")
     sql = "SELECT id FROM wage_comparison WHERE status='Approved' AND period_from>=? AND period_to<=?"
@@ -722,7 +722,7 @@ def _links(db, bid):
 def remove(db, u, bid):
     """Delete unused bank details. Details already used on a wage sheet, claim or payment are archived
     instead: hidden from the pickers, but kept so earlier sheets still show the account they used."""
-    finance(u)
+    payer(u)
     b = one(db, "SELECT * FROM beneficiary WHERE id=?", (bid,))
     links = _links(db, bid)
     label = f"{b['name']} ····{(b['account_no'] or '')[-4:]} {b['ifsc'] or ''}"
@@ -737,7 +737,7 @@ def remove(db, u, bid):
 
 
 def restore(db, u, bid):
-    finance(u)
+    payer(u)
     b = one(db, "SELECT * FROM beneficiary WHERE id=?", (bid,))
     require(b["archived"], "These bank details are not archived.")
     db.execute("UPDATE beneficiary SET archived=NULL,modified=? WHERE id=?", (now(), bid))

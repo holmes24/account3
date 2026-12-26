@@ -5,6 +5,10 @@ from worksheets import hydrate_header, hydrate_lines, save_header, save_line
 def finance(u):
     require(u["role"] in FINANCE,"An Accounts or Signatory login is required.")
 
+def payer(u):
+    """Money going out, and the bank accounts it goes to: never the Verifier, who finalises the figures."""
+    require(u["role"] in PAYERS,"Payments and bank details need an Accounts login.")
+
 def sign(u):
     require(u["role"]=="Signatory","An authorized signatory must perform this action.")
 
@@ -25,21 +29,23 @@ def person_create(db,u,p):
     if role in FIELD_ROLES: require(pcs and one(db,"SELECT role FROM person WHERE id=?",(pcs,))["role"]=="PCS","Choose the responsible PCS.")
     else: pcs=None
     if role in FINANCE or role=="Auditor": sign(u)
-    ident=insert(db,"person",name=name,role=role,pcs=pcs,ulb=clean(p.get("ulb")),state=clean(p.get("state")),city=clean(p.get("city")))
+    # A coordinator already known from the bills gets the login, instead of a second person with the same name.
+    known=rows(db,"SELECT id FROM person WHERE role='PCS' AND name=? COLLATE NOCASE AND id NOT IN (SELECT person FROM account)",(name,)) if role=="PCS" and p.get("login") else []
+    ident=known[0]["id"] if len(known)==1 else insert(db,"person",name=name,role=role,pcs=pcs,ulb=clean(p.get("ulb")),state=clean(p.get("state")),city=clean(p.get("city")))
     if p.get("login"):
         insert(db,"account",person=ident,login=clean(p["login"],80),password=password_hash(p.get("password","")))
     audit(db,u["id"],"Added team member","person",ident)
     return ident
 
 def beneficiary_create(db,u,p):
-    finance(u)
+    payer(u)
     name=clean(p.get("name")); require(name,"Enter the beneficiary name.")
     ident=insert(db,"beneficiary",name=name,bank=clean(p.get("bank")),account_no=clean(p.get("account_no")),ifsc=clean(p.get("ifsc")))
     audit(db,u["id"],"Added beneficiary","beneficiary",ident)
     return ident
 
 def verify_mapping(db,u,p):
-    finance(u)
+    payer(u)
     require(clean(p.get("note")),"Record the verification evidence or confirmation reference.")
     db.execute("INSERT INTO mapping VALUES(?,?,?,?,?)",(p["person"],p["beneficiary"],u["id"],now(),clean(p["note"])))
     audit(db,u["id"],"Verified payee mapping","person",p["person"],clean(p["note"]))
@@ -268,7 +274,7 @@ def claim_action(db,u,cid,p):
     return cid
 
 def record_payment(db,u,p):
-    finance(u)
+    payer(u)
     typ=p.get("type"); require(typ in {"Advance issued","Company QR","Bank payment","Employee paid"},"Choose a payment type.")
     ref="".join(clean(p.get("ref")).upper().split()) or "INT-"+secrets.token_hex(8).upper(); require(len(ref)>=3,"Enter a unique bank, voucher or QR reference.")
     who=p["person"]; when=day(p["date"]); n=amount(p["amount"],True)
@@ -303,7 +309,7 @@ def check_wage_payment(db, cid):
 
 
 def allocate(db,u,p):
-    finance(u)
+    payer(u)
     c=detail(db,u,p["claim"]); pm=one(db,"SELECT * FROM payment WHERE id=?",(p["payment"],))
     require(c["stage"]=="Approved","Approve the claim before allocating a payment.")
     if c["kind"]=="Wages": check_wage_payment(db,c["id"])

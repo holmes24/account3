@@ -135,7 +135,7 @@ def _wage_items(db, u) -> list[WorkItem]:
             status = "Paid" if paystate == "Paid" else "Part paid" if paystate == "Part paid" else "Approved"
         waiting = ""
         if raw == "Submitted":
-            waiting = "Project coordinator" if pcs.get(c["id"]) else "Signatory"
+            waiting = "Signatory"
         elif raw == "Coordinator confirmed":
             waiting = "Signatory"
         elif raw == "Draft":
@@ -214,7 +214,7 @@ def needs_me(item: WorkItem, u) -> bool:
     role = u["role"]
     if role == "Signatory":
         return item.waiting_on == "Signatory"
-    if role == "Accounts":
+    if role in ("Accounts", "Verifier"):
         return item.waiting_on == "Accounts" or (item.status == "Draft" and item.problems > 0)
     if role == "PCS":
         return item.waiting_on == "Project coordinator"

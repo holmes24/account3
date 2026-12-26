@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {api,sum} from './lib';
+import {api,sum,FIN} from './lib';
 import {Busy,DataTable,ErrorText,L,Note,Pill,Reload,Section,ddmmyyyy,inr,useLoad} from './workbench';
 
 export function ExpenseAudit({user,refresh,openClaim}:any){
@@ -40,7 +40,7 @@ function AuditSheet({id,user,refresh,openClaim,back}:any){
   {key:'id',label:'',render:l=><button className="soft small" onClick={()=>select(l.id)}>Open line</button>}]}/>
  </Section>
  {line&&<LineReview key={line.id+'-'+c.version} c={c} line={line} editable={editable} saved={saved}/>}
- <Section title="Expense settlement" actions={['Accounts','Signatory'].includes(user.role)&&<button className="soft" onClick={()=>openClaim(c.id)}>Open claim and approval</button>}><div className="settle">{[
+ <Section title="Expense settlement" actions={FIN.includes(user.role)&&<button className="soft" onClick={()=>openClaim(c.id)}>Open claim and approval</button>}><div className="settle">{[
   ['Current expenses',c.gross],['Approved deductions',c.deductions],['Rejected',c.rejected],['On hold',c.hold_amount],
   ['Advances allocated',c.advances],['Company QR allocated',c.qr],['Bank payments allocated',c.direct],['Current balance',c.balance],
   ['Proposed deductions awaiting decision',c.pending],['Balance if proposals pass',c.projected_balance]

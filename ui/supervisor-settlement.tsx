@@ -2,7 +2,7 @@ import {AccountLink} from './account-link';
 import {eventText,plainDetail} from './plain';
 import React,{useState} from 'react';
 import {Plus,X} from 'lucide-react';
-import {api,Modal} from './lib';
+import {api,Modal,PAYERS} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,ddmmyyyy,stamp} from './workbench';
 
 /* The settlement at the foot of a supervisor's sheet, worked out the way the accountant writes it on paper:
@@ -74,7 +74,7 @@ export function Statement({supervisor,close,open,wage,readOnly}:any){
 }
 
 /** Settlement block on one sheet. Changes are allowed while the sheet is a draft. */
-export function Settlement({s,id,canWrite,changed,user}:any){
+export function Settlement({s,id,canWrite,changed,user,team=false,holds=false}:any){
  const st=s.settlement;const draft=(s.pay?.status||'Draft')==='Draft'&&canWrite;
  const [form,F]=useState<any>(null),[err,E]=useState('');
  const [lp,LP]=useState<any>(null);
@@ -89,7 +89,7 @@ export function Settlement({s,id,canWrite,changed,user}:any){
      <tr><td>Less deductions <small>(cuts marked on the lines)</small></td><td className={"num"+(Number(st.deductions)>0?" neg":"")}>{neg(st.deductions)}</td></tr>
      <tr className="sub"><td>Passed amount</td><td className="num">{inr(st.passed)}</td></tr>
      {st.adjustments.map((a:any)=><tr key={a.id}><td>{a.kind==='release'?'Add held amount released':'Less '+(a.kind==='advance'?(a.advance_kind==='Paid before bill'?'paid before bill':a.advance_kind==='Advance for QR payments'?'advance for QR payments':'advance given'):({qr:'paid by company QR',hold:'amount held back',oldbal:'old balance (Signatory confirmed)'} as any)[a.kind])} on {ddmmyyyy(a.date)}{a.reference?<small> ({a.reference})</small>:null}{(a.kind==='hold'||a.kind==='oldbal')&&a.note?<small> · {a.note}</small>:null}
-      {draft&&<button className="textbtn danger small" title="Remove" onClick={()=>window.confirm('Remove this from the sheet?'+(a.kind==='advance'?' The advance goes back to outstanding.':a.kind==='release'?' The amount goes back to held.':''))&&run(`supervisor-expenses/adjustments/${a.id}/remove`,{})}><X size={12}/></button>}</td><td className={'num'+(a.kind==='release'?'':' neg')}>{a.kind==='release'?'+ '+inr(a.amount):neg(a.amount)}</td></tr>)}
+      {(draft||(holds&&a.kind==='hold'))&&<button className="textbtn danger small" title="Remove" aria-label={'Remove this '+a.kind} onClick={()=>window.confirm('Remove this from the sheet?'+(a.kind==='advance'?' The advance goes back to outstanding.':a.kind==='release'?' The amount goes back to held.':''))&&run(`supervisor-expenses/adjustments/${a.id}/remove`,{})}><X size={12}/></button>}</td><td className={'num'+(a.kind==='release'?'':' neg')}>{a.kind==='release'?'+ '+inr(a.amount):neg(a.amount)}</td></tr>)}
      {Number(st.qr_lines)>0&&<tr><td>Less lines marked “paid by company QR”</td><td className="num neg">{neg(st.qr_lines)}</td></tr>}
      {Number(st.faulty_hold)>0&&<tr><td>Less faulty bills held <small>(not paid until a checker presses “Bill is fine now” or “Don't pay this bill”: {(st.faulty_lines||[]).map((f:any)=>`${ddmmyyyy(f.date)} ${f.description||''} ₹${f.held}`).join(', ')})</small></td><td className="num neg">{neg(st.faulty_hold)}</td></tr>}
      <tr className="sub"><td>Net payable</td><td className="num">{inr(st.net)}</td></tr>
@@ -105,6 +105,7 @@ export function Settlement({s,id,canWrite,changed,user}:any){
      {st.open_holds.length>0&&<button className="soft small" onClick={()=>F({kind:'release',hold:st.open_holds[0].id,amount:''})}><Plus size={13}/>Release held amount</button>}
      {user?.role==='Signatory'&&<button className="soft small" onClick={()=>F({kind:'oldbal',amount:'',note:''})}><Plus size={13}/>Deduct old balance</button>}
     </div>}
+    {!draft&&holds&&!form&&<div className="row gap mt"><button className="soft small" onClick={()=>F({kind:'hold',date:s.period_end,amount:'',note:''})}><Plus size={13}/>Hold an amount</button><span className="muted small">It is not paid now. It can be released on a later sheet.</span></div>}
     {form?.kind==='advance'&&<div className="fs-inline mt">
      {st.open_advances.length?<>
       <L label="Advance or payment to take off"><select value={form.advance} onChange={e=>F({...form,advance:e.target.value})}>{st.open_advances.map((a:any)=><option key={a.id} value={a.id}>{a.kind==='Paid before bill'?'Paid before bill':a.kind==='Advance for QR payments'?'Advance for QR payments':'Advance'} {ddmmyyyy(a.date)} · {inr(a.amount)}{Number(a.adjusted)>0?` (${inr(a.outstanding)} left)`:''}{a.reference?' · '+a.reference:''}</option>)}</select></L>
@@ -147,7 +148,7 @@ export function Settlement({s,id,canWrite,changed,user}:any){
     <h4 className="mt">Advances not yet adjusted</h4>
     {st.open_advances.length?<ul className="fs-adv">{st.open_advances.map((a:any)=><li key={a.id}>{a.kind==='Paid before bill'?'Paid before bill ':''}{ddmmyyyy(a.date)} · <b>{inr(a.outstanding)}</b>{a.overdue&&<span className="pill red small">overdue</span>}{Number(a.adjusted)>0&&<span className="muted small"> of {inr(a.amount)}</span>}{a.reference&&<span className="muted small"> · {a.reference}</span>}</li>)}</ul>
      :<p className="muted small">None.</p>}
-    <div className="row gap">{canWrite&&<button className="textbtn small" onClick={()=>F({kind:'new-advance'})}><Plus size={12}/>Record advance given</button>}<button className="textbtn small" onClick={()=>F({kind:'statement'})}>Full statement</button></div>
+    <div className="row gap">{canWrite&&PAYERS.includes(user?.role)&&<button className="textbtn small" onClick={()=>F({kind:'new-advance'})}><Plus size={12}/>Record advance given</button>}{!team&&<button className="textbtn small" onClick={()=>F({kind:'statement'})}>Full statement</button>}</div>
     {st.open_holds.length>0&&<><h4 className="mt">Held back on earlier sheets</h4><ul className="fs-adv">{st.open_holds.map((h:any)=><li key={h.id}><b>{inr(h.left)}</b> on {ddmmyyyy(h.period_start)}–{ddmmyyyy(h.period_end)}{h.note&&<span className="muted small"> · {h.note}</span>}</li>)}</ul></>}
    </div>
   </div>

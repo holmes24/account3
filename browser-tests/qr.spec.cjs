@@ -51,16 +51,17 @@ test('QR register links a payment to an existing Xerox line',async({page})=>{
   await expect(dialog.getByRole('button',{name:'Save changes'})).toHaveCount(0);
   await claimed.fill(String(Number(was)+5));
   await list.getByRole('textbox',{name:/^Description, Xerox/}).first().fill('Corrected while checking');
-  await expect(done).toBeDisabled();
+  await expect(done).toHaveCount(0);
   await dialog.getByRole('button',{name:'Save changes'}).click();
   await expect(done).toBeEnabled();
   await expect(list.getByRole('textbox')).toHaveCount(0);
   await expect(list.getByRole('button',{name:new RegExp('^Change amount ₹'+(Number(was)+5))}).first()).toBeVisible();
   await done.click();
   await expect(list.getByText('Corrected while checking')).toBeVisible();
-  // The first checker cannot do the second check, so the sheet says why it no longer offers editing.
+  // The bar says the check is saved and that someone else must do the second one.
   await expect(dialog.getByRole('textbox',{name:/^Xerox claimed/})).toHaveCount(0);
-  await expect(dialog.getByText(/Someone else must do the second check\. To change a bill/)).toBeVisible();
+  await expect(dialog.getByText('First check done.')).toBeVisible();
+  await expect(dialog.getByText(/No other login can do the second check/)).toBeVisible();
 });
 
 test('merchant inbox confirms an external payment and allocates a partial amount across weeks',async({page})=>{

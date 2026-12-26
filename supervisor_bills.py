@@ -106,7 +106,7 @@ def guess(text, uploaded_on=""):
         many = re.search(_TICKETS, low)
         if many:
             out.update(review_amount=True, tickets=int(many[1]))
-        elif not _is_ticket(low) and amount:
+        elif not _is_ticket(low) and amount and SAME_FARE not in t:
             out["review_amount"] = True
         return out
     if _is_ticket(low):
@@ -236,6 +236,8 @@ def _amount(low):
 
 
 CHECK_AMOUNT = "[Compare the amount with the photo]"
+SAME_FARE = "[Both readers saw the same date and fare]"
+_FARE_LINE = r"(?im)^[\s|\-]*fare[\s:|=\-]*(?:inr|rs\.?|[₹£~])?\s*" + r"(\d{1,5}(?:\.\d{2})?)[\s|/\-]*$"
 MISMATCH = "The total read does not match the prices on the bill. Enter the amount from the photo."
 
 
@@ -345,6 +347,28 @@ def _ticket_text(im, text):
     return out
 
 
+def _one_fare(text, g):
+    """One ticket in the photo, with a date and a fare that nothing else on it contradicts."""
+    if not (g.get("date") and g.get("amount") and g.get("category") == "Travelling") or g.get("tickets"):
+        return False
+    if _is_ticket(text.lower()):
+        return True
+    fares = re.findall(_FARE_LINE, text)
+    numbers = set(re.findall(r"(?i)ticket\s*no\W*(\d{6,})", text))
+    # The text holds the photo twice, so more than two fare lines means more than one ticket.
+    return (0 < len(fares) <= 2 and len(numbers) == 1 and {float(f) for f in fares} == {float(g["amount"])}
+            and not re.search(r"(?i)\b(?:total|tax|gst|toll)\b", text))
+
+
+def _confirm_fare(raw, ext, text, g):
+    """A ticket has no total line. Its fare counts as confirmed when a second, different reader sees the same."""
+    if not _one_fare(text, g):
+        return text
+    o = guess(_tesseract(raw, ext))
+    same = o.get("date") == g["date"] and o.get("amount") and not o.get("tickets") and float(o["amount"]) == float(g["amount"])
+    return text + "\n" + SAME_FARE if same else text
+
+
 def _ocr(raw, ext):
     """The better reader first. Tesseract is the backup, and the second opinion before a bill is added by itself."""
     import photo_reader
@@ -358,8 +382,10 @@ def _ocr(raw, ext):
         g = guess(text)
         if re.search(r"(?i)\b(?:wages?|expenses?)\s+sheet\b|\bwork\s+period\b", text):
             return _tesseract(raw, ext)  # Our own printed sheets: their reading is built on Tesseract's lines.
-        if g.get("whole_sheet") or _is_ticket(text.lower()):
+        if g.get("whole_sheet"):
             return text
+        if _one_fare(text, g) or _is_ticket(text.lower()):
+            return _confirm_fare(raw, ext, text, g)
         if re.search(r"xerox\s+cent(?:re|er)", text, re.I) or (
                 all(g[k] for k in ("date", "category", "amount")) and re.search(_TOTAL_LINE, text)):
             other = _tesseract(raw, ext)
@@ -494,9 +520,12 @@ def _auto_receipt(db, u, sup, bid, text, g):
     require(len(dates)==1 and date(*map(int,reversed(dates[0]))).isoformat()==when, "Check receipt date.")
     require(sum(bool(re.search(pattern,text.lower())) for _,pattern in _CATS)==1, "Check category.")
     totals = re.findall(_TOTAL_LINE, text)
-    require(g.get("verified_cells") or (len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount)), "Check total.")
-    require(g.get("verified_cells") or _adds_up(text, amount), MISMATCH)
-    require(not re.search(r"(?i)\b(qr|upi|advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
+    sure = g.get("verified_cells") or (SAME_FARE in text and _one_fare(text, g))
+    require(sure or (len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount)), "Check total.")
+    require(sure or _adds_up(text, amount), MISMATCH)
+    # UPI does not hold a bill: Accounts link the QR payment to its line later, which marks it as paid by the company.
+    upi = re.search(r"(?i)\b(?:qr|upi)\b", text)
+    require(not re.search(r"(?i)\b(advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
     sid = sup["id"]
     matches = rows(db, f"SELECT period_start,period_end,status FROM fs_expense_sheet WHERE {se.ACTIVE_SHEET} AND supervisor=? AND period_start<=? AND period_end>=?", (sid,when,when))
     require(len(matches)<=1, "More than one period covers the receipt date.")
@@ -520,7 +549,7 @@ def _auto_receipt(db, u, sup, bid, text, g):
     for row in db.execute("SELECT l.amounts FROM fs_expense_line l JOIN fs_expense_sheet e ON e.id=l.sheet WHERE e.supervisor=? AND l.date=?", (sid,when)):
         require(Decimal(json.loads(row[0]).get(category,"0")) != Decimal(amount), "Possible duplicate.")
     out = se._save_bill(db,u,dict(supervisor=sid,period_start=start,period_end=end,bill=f"Photo {bid}",
-        lines=[dict(date=when,description=category,amounts={category:amount},note=f"Auto-read bill photo {bid}")]))
+        lines=[dict(date=when,description=category,amounts={category:amount},note=f"Auto-read bill photo {bid}" + (". Paid by UPI: link the QR if the company paid" if upi else ""))]))
     line = db.execute("SELECT max(id) FROM fs_expense_line WHERE sheet=?", (out["id"],)).fetchone()[0]
     db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,done_by=?,done_at=? WHERE id=?", (out["id"],line,u["id"],now(),bid))
     audit(db,u["id"],"Auto-added bill photo to draft","fs_bill",bid,f"Sheet {out['id']}")

@@ -7,7 +7,7 @@ verification. Nothing here creates a financial record.
 import json
 
 from accounts import allow_doc, finance
-from database import audit, clean, day, insert, now, one, require, rows
+from database import FINANCE, audit, clean, day, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_meta(
@@ -58,7 +58,7 @@ def review(db, u, did):
     if level == "Low":
         warnings.append("Low-confidence extraction: verify every value against the original.")
     duplicates = rows(db, "SELECT d.id,d.name,d.received,p.name owner FROM document d LEFT JOIN person p ON p.id=d.owner WHERE d.digest=? AND d.id!=?", (doc["digest"], did))
-    if u["role"] not in {"Accounts", "Signatory"}:
+    if u["role"] not in FINANCE:
         duplicates = [{"id": x["id"]} for x in duplicates]
     history = rows(db, "SELECT c.field,c.old,c.new,c.time,p.name FROM document_correction c LEFT JOIN person p ON p.id=c.actor WHERE c.document=? ORDER BY c.id DESC", (did,))
     missing = [k for k in ("sender", "doc_type", "ulb") if not meta.get(k)]
@@ -81,7 +81,7 @@ def _wage_sheet(db, u, doc):
     import field_links as fl
     import field_wages as fw
     form = fw.wage_form(db, doc["id"])
-    if not form or u["role"] not in {"Accounts", "Signatory", "Auditor"}:
+    if not form or u["role"] not in FINANCE | {"Auditor"}:
         return None
     used = fl.wage_use(db, doc["id"])
     other = db.execute("SELECT id FROM wage_comparison WHERE wage_type='Regular wages' AND status NOT IN ('Rejected','Revised') AND ulb=? AND period_from<=? AND period_to>=? ORDER BY id DESC LIMIT 1",

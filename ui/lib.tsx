@@ -1,6 +1,8 @@
 import React,{useState} from 'react';
 import {X,ChevronDown,Inbox} from 'lucide-react';
 export const blank={people:[],claims:[],documents:[],payments:[],rates:[],beneficiaries:[],mappings:[]};
+// Office logins. Everyone in FIN reads and corrects sheets; only PAYERS record payments and change bank details.
+export const FIN=['Accounts','Verifier','Signatory'],PAYERS=['Accounts','Signatory'];
 export async function api(path:string,data?:any){
  const options:any={};
  if(data!==undefined){options.method='POST';if(data instanceof FormData) options.body=data;else{options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data)}}

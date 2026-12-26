@@ -1,9 +1,8 @@
 import {AccountLink} from './account-link';
 import {expensePeriod} from './periods';
-import {useStage} from './review-flow';
 import React,{useState} from 'react';
 import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,Upload} from 'lucide-react';
-import {api,sum} from './lib';
+import {api,sum,PAYERS} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
@@ -18,78 +17,60 @@ export const StatePill=({state}:any)=><span className={'pill '+(STATE_TONE[state
 const usePaidFrom=()=>{const [v,V]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');return [v,(x:string)=>{V(x);localStorage.setItem('fl-paid-from',x)}] as const};
 async function cancelPayment(id:number,who:string,amount:any){const reason=window.prompt(`Cancel the payment of ${inr(amount)} to ${who}? It will show as unpaid again. Enter the reason (for example: returned by bank, wrong account).`);if(reason===null)return false;await api('supervisor-payments/'+id+'/reverse',{reason});return true}
 
-function Steps({state,settled}:any){
- const at=state==='Draft'||state==='Rejected'?0:state==='Waiting for approval'?2:state==='Paid'?4:3;
- const names=['Entered','Sent for checking','Checked and approved',settled?'Nothing to pay':at===4?'Paid':'To be paid'];
- return <ol className="fs-flow">{names.map((n,i)=><li key={n} className={i<at?'done':i===at?'now':''}>{n}</li>)}</ol>;
-}
-
-/** On a supervisor expense sheet: approval, bank account, payments. */
+/** On a supervisor expense sheet: bank account and payments. */
 export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  const p=s.pay;
- const isSign=user?.role==='Signatory';
- const rv=useStage('expense',id,s.version);
+ const canPay=canWrite&&PAYERS.includes(user?.role);
  const [saved,,reloadSaved]=useLoad<any>('bank-details',[]);
  const [adding,A]=useState(false),[msg,M]=useState(''),[err,E]=useState('');
  const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom(),[typed,Am]=useState<string|null>(null);
  const amount=typed??String(p.balance??'');
  const [mode,Mo]=useState('Bank transfer'),[paidTo,PT]=useState('');
  const bankMode=mode==='Bank transfer';
- const act=async(action:string,ask?:string,need=false)=>{let note='';if(ask){const t=window.prompt(ask);if(t===null)return;note=t.trim();if(need&&note.length<3){E('Please type the reason.');return}}
-  E('');await api(`supervisor-expenses/${id}/action`,{action,note,version:s.version});M('');changed()};
  const setBank=async(bid:any)=>{E('');try{await api(`supervisor-expenses/${id}/bank`,{beneficiary:bid?Number(bid):null});changed()}catch(x:any){E(x.message)}};
  const name=(s.name||'').trim().toLowerCase();
  const pool=(saved?.items||[]).filter((b:any)=>!b.archived||b.id===p.bank?.id);
  const isMatch=(b:any)=>p.used_before.includes(b.id)||[b.employee_name,b.name].some((x:any)=>(x||'').trim().toLowerCase()===name);
- const ranked=[...pool.filter(isMatch),...pool.filter((b:any)=>!isMatch(b))];
+ const own=pool.filter(isMatch),others=pool.filter((b:any)=>!isMatch(b));
+ const stranger=p.bank&&saved&&!pool.some((b:any)=>b.id===p.bank.id&&isMatch(b));
  const approved=p.status==='Approved';
  const fullyPaid=p.state==='Paid';
  // Approved with nothing to pay: the advance covered the sheet, or more (a minus sheet: the supervisor owes the rest).
  const settled=approved&&!Number(p.approved_amount)&&!Number(p.paid);
  const owes=settled?Number(s.settlement?.excess||0):0;
- const bankLocked=p.status==='Rejected'||fullyPaid||!canWrite;
+ const bankLocked=p.status==='Rejected'||fullyPaid||!canPay;
  const pay=async()=>{
   const amt=amount.trim();
   const to=bankMode?p.bank?.name:(paidTo.trim()||s.name);
-  if(!window.confirm(`Confirm you checked the signed final expense sheet. Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
+  if(!window.confirm((bankMode&&stranger?`Note: this account is in the name of ${p.bank.name}, not ${s.name}. `:'')+`Confirm you checked the signed final expense sheet. Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
   await api('supervisor-payments',{signed_sheet:true,paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,amount:amt}]});Am(null);PT('');M('Payment recorded.');changed()};
  return <div className="panel pad fs-paypanel">
-  <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Approval and payment</h3>{settled?<span className={'pill '+(owes>0?'red':'good')}>{owes>0?`Nothing to pay · supervisor owes ${inr(String(owes))}`:'Nothing to pay'}</span>:<StatePill state={p.state}/>}</div>
-  <Steps state={p.state} settled={settled}/>
+  <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Payment</h3>{settled?<span className={'pill '+(owes>0?'red':'good')}>{owes>0?`Nothing to pay · supervisor owes ${inr(String(owes))}`:'Nothing to pay'}</span>:<StatePill state={p.state}/>}</div>
   {p.status==='Draft'&&<>
-   {p.status_note&&<Note kind="warn">Returned to draft: {p.status_note}</Note>}
-   {p.compared&&!p.open_upload&&<div className="fs-next"><div><b>✓ Compared with the supervisor's sheet.</b> Final sheet saved {stamp(p.compared.settled_at)}{p.compared.total?': '+inr(p.compared.total):''}.<small>{p.blockers.length?'One more thing before it can go for approval (below).':'Next step: send it for checking (first check, second check, coordinator, then Signatory approval).'}</small></div></div>}
+   {p.compared&&!p.open_upload&&<div className="fs-next"><div><b>✓ Compared with the supervisor's sheet.</b> Final sheet saved {stamp(p.compared.settled_at)}{p.compared.total?': '+inr(p.compared.total):''}.</div></div>}
    {p.blockers.length>0?<Note kind="warn"><b>Before sending for checking:</b> {p.blockers.join(' ')} {p.open_upload&&compare&&<button className="textbtn" onClick={()=>compare(p.open_upload)}>Open the comparison</button>}</Note>
-    :<p className="muted small" style={{margin:'0 0 8px'}}>{Number(s.settlement?.excess)>0?`Nothing is payable: the supervisor owes − ${inr(s.settlement.excess)}.`:`${inr(s.checks?.payable_total)} is payable to the supervisor.`} Once sent, the sheet is locked while it is checked and approved.{!p.compared?' No supervisor sheet was uploaded to compare; that is optional.':''}</p>}
-   {canWrite&&<div className="row gap"><Busy label="Send for checking" disabled={p.blockers.length>0} run={()=>act('Submit')}/>{s.checks?.provisional&&<span className="muted small">Some rate rules are still waiting for Signatory approval in Expense limits.</span>}</div>}
+    :null}
   </>}
-  {p.status==='Submitted'&&<>
-   <p style={{margin:'0 0 8px'}}>Sent by <b>{p.submitted_by||'—'}</b> on {stamp(p.submitted_at)}. {Number(s.settlement?.excess)>0?<>Nothing to pay: the supervisor owes <b style={{color:'#b42318'}}>− {inr(s.settlement.excess)}</b></>:<>Payable to the supervisor: <b>{inr(s.checks?.payable_total)}</b></>}.{rv?.stage&&rv.stage!=='Signatory approval'?` Now at: ${rv.stage.toLowerCase()} (see Checking above). The Signatory approves after that.`:isSign?' Check the lines and approve, or return it with the reason.':' Waiting for a Signatory to approve.'}</p>
-   <div className="row gap">{isSign&&rv?.stage==='Signatory approval'&&<Busy label={Number(s.settlement?.excess)>0?`Approve (minus ${inr(s.settlement.excess)}, nothing to pay)`:`Approve ${inr(s.checks?.payable_total)}`} run={()=>act('Approve','Approve this sheet for payment. Add a note if you like (optional).')}/>}
-    {canWrite&&<Busy cls="soft" label="Return to draft" run={()=>act('Return','Why is it going back to draft? (for example: bill missing for 12/09)',true)}/>}
-    {canWrite&&<Busy cls="textbtn danger" label="Reject" run={()=>act('Reject','Reject this sheet? Type the reason. Nothing will be paid.',true)}/>}</div>
-  </>}
-  {p.status==='Rejected'&&<><Note kind="warn">Rejected: {p.status_note}</Note>{canWrite&&<Busy cls="soft" label="Return to draft" run={()=>act('Return','Why is this sheet being reopened?',true)}/>}</>}
   {approved&&<>
-   {canWrite&&Number(p.paid)===0&&<button className="soft" onClick={async()=>{try{await act('Return','Why is this approved sheet going back to draft? It will need approval again.',true)}catch(e:any){E(e.message)}}}>Cancel approval and return to draft</button>}
    <div className="fs-sum" style={{marginTop:6}}>
     <div><span>Approved</span><b>{inr(p.approved_amount)}</b><small>by {p.approved_by} on {ddmmyyyy(String(p.approved_at||'').slice(0,10))}{p.approve_note?' · '+p.approve_note:''}</small></div>
     <div><span>Paid</span><b>{Number(p.paid)>0?inr(p.paid):'—'}</b><small>{p.payments.filter((x:any)=>!x.reversed).length} payment(s)</small></div>
     {owes>0?<div><span>Still to pay</span><b style={{color:'#b42318'}}>− {inr(String(owes))}</b><small>The supervisor owes this. It stays on Advances until a later sheet takes it off or it is returned.</small></div>
      :<div className={fullyPaid?'':'fs-pay'}><span>Still to pay</span><b>{inr(p.balance)}</b>{settled&&<small>The advance covered this sheet.</small>}</div>}
-    <div><span>Pay to</span><b style={{fontSize:'1rem'}}>{p.bank?.name||'Not chosen'}</b><small>{p.bank?`····${String(p.bank.account_no).slice(-4)} · ${p.bank.bank||p.bank.ifsc}`:'Choose the bank account below'}</small></div>
+    <div><span>Pay to</span><b style={{fontSize:'1rem'}}>{p.bank?.name||(fullyPaid?s.name:'Not chosen')}</b><small>{p.bank?`····${String(p.bank.account_no).slice(-4)} · ${p.bank.bank||p.bank.ifsc}`:fullyPaid?[...new Set((p.payments||[]).filter((x:any)=>!x.reversed&&x.mode).map((x:any)=>x.mode))].join(', '):'Choose the bank account below'}</small></div>
    </div>
   </>}
-  {p.status!=='Rejected'&&<div className="fs-bankrow">
+  {p.status!=='Rejected'&&!(fullyPaid&&!p.bank)&&<div className="fs-bankrow">
    <L label="Pay to bank account">{bankLocked?<span className="fs-bankfixed">{p.bank?bankLabel(p.bank):'Not chosen'}</span>
-    :<select value={p.bank?.id||''} onChange={e=>setBank(e.target.value)} aria-label="Bank account for this supervisor"><option value="">Choose a saved bank account…</option>{ranked.map((b:any)=><option key={b.id} value={b.id}>{isMatch(b)?'★ ':''}{bankLabel(b)}</option>)}</select>}</L>
+    :<select value={p.bank?.id||''} onChange={e=>setBank(e.target.value)} aria-label="Bank account for this supervisor"><option value="">Choose a saved bank account…</option>{own.length>0&&<optgroup label={'Accounts of '+s.name}>{own.map((b:any)=><option key={b.id} value={b.id}>{bankLabel(b)}</option>)}</optgroup>}{others.length>0&&<optgroup label="Accounts of other people">{others.map((b:any)=><option key={b.id} value={b.id}>{bankLabel(b)}</option>)}</optgroup>}</select>}</L>
    {!bankLocked&&<button className="soft small" onClick={()=>A(!adding)}><Plus size={13}/>New bank details</button>}
-   {approved&&!fullyPaid&&p.bank&&<a className="soft small" href={`/api/supervisor-expenses/${id}/bank-sheet?paid_from=${encodeURIComponent(paidFrom)}`}><Download size={14}/>Bank payment sheet</a>}
+   {canPay&&approved&&!fullyPaid&&p.bank&&<a className="soft small" href={`/api/supervisor-expenses/${id}/bank-sheet?paid_from=${encodeURIComponent(paidFrom)}`}><Download size={14}/>Bank payment sheet</a>}
   </div>}
   {adding&&<BankForm person="supervisor" initial={{employee_name:s.name,name:s.name,ulb:s.ulb,pc_name:s.pc_name,phone:s.phone,source:'Field supervisor'}} cancel={()=>A(false)}
    onSaved={async(bid:number)=>{A(false);await reloadSaved();await setBank(bid)}}/>}
-  {!p.bank&&p.status!=='Rejected'&&<p className="muted small">★ marks accounts used before for {s.name}. The account can be chosen now or after approval; it never changes the amount.</p>}
-  {approved&&!fullyPaid&&canWrite&&<div className="paybar">
+  {canPay&&!p.bank&&!fullyPaid&&p.status!=='Rejected'&&<p className="muted small">{saved&&!own.length?`No bank account is saved for ${s.name} yet. Press “New bank details” to add it.`:'You can choose the account now or after approval.'}</p>}
+  {canPay&&stranger&&!fullyPaid&&<Note kind="warn"><b>This account is in the name of {p.bank.name}, not {s.name}.</b> Check it before you pay.</Note>}
+  {approved&&!fullyPaid&&canPay&&<div className="paybar">
    <div className="paybar-sum"><b>Record a payment</b><small>Choose how it was paid. For a part payment, type the amount paid; the rest stays due.</small></div>
    <L label="How paid"><select value={mode} onChange={e=>Mo(e.target.value)}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
    <L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
@@ -102,7 +83,7 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
   {p.payments.length>0&&<div className="dt-wrap"><table className="dt"><thead><tr><th>Paid on</th><th>How paid</th><th>Paid to</th><th>Paid from</th><th className="num">Amount</th><th>Recorded by</th><th></th></tr></thead><tbody>
    {p.payments.map((x:any)=><tr key={x.id} className={x.reversed?'muted':''}><td>{ddmmyyyy(x.paid_on)}</td><td>{x.mode||'Bank transfer'}{x.utr&&<small><b>{x.utr}</b></small>}</td><td>{x.holder}{x.account_no?<small>····{String(x.account_no).slice(-4)} · {x.bank||x.ifsc}</small>:x.paid_to&&x.paid_to!==x.holder?<small>{x.paid_to}</small>:null}</td><td>{x.paid_from||'—'}</td><td className="num">{x.reversed?<s>{inr(x.amount)}</s>:inr(x.amount)}</td>
     <td>{x.author_name}<small>{stamp(x.created)}{x.source==='Sheet upload'?' · from uploaded sheet':''}</small></td>
-    <td>{x.reversed?<span className="pill grey" title={x.reverse_reason}>Cancelled: {x.reverse_reason}</span>:canWrite&&<button className="textbtn small" onClick={async()=>{try{if(await cancelPayment(x.id,s.name,x.amount)){M('Payment cancelled.');changed()}}catch(e:any){E(e.message)}}}><Undo2 size={12}/>Cancel payment</button>}</td></tr>)}
+    <td>{x.reversed?<span className="pill grey" title={x.reverse_reason}>Cancelled: {x.reverse_reason}</span>:canPay&&<button className="textbtn small" onClick={async()=>{try{if(await cancelPayment(x.id,s.name,x.amount)){M('Payment cancelled.');changed()}}catch(e:any){E(e.message)}}}><Undo2 size={12}/>Cancel payment</button>}</td></tr>)}
   </tbody></table></div>}
   <ErrorText e={err}/>{msg&&<Note>{msg}</Note>}
  </div>;

@@ -17,8 +17,8 @@ import secrets
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
-from accounts import finance, sign
-from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
+from accounts import finance, payer, sign
+from database import FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 MEALS = ("breakfast", "lunch", "dinner")
 SCHEMA = """
@@ -98,7 +98,7 @@ def rates_text(r):
 
 
 def reader(u):
-    require(u["role"] in {"Accounts", "Signatory", "Auditor", "PCS"}, "An Accounts, Signatory, coordinator or Auditor login is needed for weekly fooding.")
+    require(u["role"] in FINANCE | {"Auditor", "PCS"}, "An Accounts, Signatory, coordinator or Auditor login is needed for weekly fooding.")
 
 
 def monday(value):
@@ -357,7 +357,7 @@ def act(db, u, p):
     coordinator = u["role"] == "PCS"
     by_coordinator = action in {"Coordinator approve", "Coordinator hold"}
     if by_coordinator:
-        require(coordinator or u["role"] in {"Accounts", "Signatory"}, "Only the coordinator, or Accounts writing down the coordinator's answer, can do this.")
+        require(coordinator or u["role"] in FINANCE, "Only the coordinator, or Accounts writing down the coordinator's answer, can do this.")
         require(coordinator or note, "Write how the coordinator told you, for example “OK on WhatsApp, 10:30 am”.")
     elif action == "Approve":
         sign(u)
@@ -533,7 +533,7 @@ def week(db, u, start=""):
 
 def summary(db, u):
     """What is waiting in weekly fooding, one line per week: for Home, Approvals and Payments."""
-    if u["role"] not in {"Accounts", "Signatory", "Auditor", "PCS"}:
+    if u["role"] not in FINANCE | {"Auditor", "PCS"}:
         return dict(weeks=[])
     out = {}
     for x in rows(db, ITEM_SQL + " ORDER BY i.week_start"):
@@ -566,7 +566,7 @@ def summary(db, u):
 def notices(db, u):
     """For the bell: what the coordinator decided (Accounts), or what waits for the coordinator."""
     out = []
-    if u["role"] in {"Accounts", "Signatory"}:
+    if u["role"] in FINANCE:
         for n in rows(db, "SELECT n.*,coalesce(p.name,'') by_name FROM fooding_notice n LEFT JOIN person p ON p.id=n.actor WHERE n.seen IS NULL ORDER BY n.id DESC LIMIT 100"):
             names = n["names"].split(", ")
             out.append(dict(type="fooding", entity="fooding_week", id=n["week_start"], notice=n["id"], title="Weekly fooding", who=n["names"], period_from=n["week_start"],
@@ -604,7 +604,7 @@ def pay(db, u, p):
     """Write down a payment already made at the bank. Several people ticked together share one reference (one bulk transfer)."""
     from supervisor_payments import REF_LABEL, describe, pay_mode, reference
     from wage_payments import _paid_on
-    finance(u)
+    payer(u)
     asked = p.get("items")
     require(isinstance(asked, list) and 0 < len(asked) <= 500, "Tick the people who were paid.")
     paid_on, mode, paid_from = _paid_on(p.get("paid_on")), pay_mode(p.get("mode")), clean(p.get("paid_from"), 60)
@@ -631,7 +631,7 @@ def pay(db, u, p):
 
 
 def cancel_payment(db, u, pid, p):
-    finance(u)
+    payer(u)
     w = one(db, "SELECT p.*,s.name,i.week_start,i.week_end FROM fooding_payment p JOIN fooding_item i ON i.id=p.item JOIN fooding_staff s ON s.id=i.staff WHERE p.id=?", (pid,))
     require(not w["reversed"], "This payment is already cancelled.")
     reason = clean(p.get("reason"), 400)

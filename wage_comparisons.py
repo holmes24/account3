@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS wage_comparison_payee(
  id INTEGER PRIMARY KEY, line INTEGER NOT NULL REFERENCES wage_comparison_line, position INTEGER NOT NULL,
  name TEXT NOT NULL, person INTEGER REFERENCES person, beneficiary INTEGER REFERENCES beneficiary,
  rate TEXT NOT NULL, units TEXT NOT NULL, unrounded TEXT NOT NULL, amount TEXT NOT NULL, claim INTEGER REFERENCES claim,
+ hold_note TEXT NOT NULL DEFAULT '', hold_by INTEGER REFERENCES person,
  UNIQUE(line,position));
 """
 
@@ -438,6 +439,7 @@ def update(db, u, cid, p):
                             "Use bank details to change the account assigned to a worker.")
         require(not result["blocking"], "Resolve all wage issues before saving this check.")
         require(str(p.get("snapshot") or "") == str(c["snapshot"] or ""), "Return to draft to change the source snapshot.")
+    held = rows(db, "SELECT l.label,p.name,p.hold_note,p.hold_by FROM wage_comparison_payee p JOIN wage_comparison_line l ON l.id=p.line WHERE l.comparison=? AND p.hold_note!=''", (cid,))
     for (lid,) in db.execute("SELECT id FROM wage_comparison_line WHERE comparison=?", (cid,)).fetchall():
         db.execute("DELETE FROM wage_comparison_payee WHERE line=?", (lid,))
     db.execute("DELETE FROM wage_comparison_line WHERE comparison=?", (cid,))
@@ -445,6 +447,10 @@ def update(db, u, cid, p):
     db.execute("UPDATE wage_comparison SET " + ",".join(f"{k}=?" for k in header) + ",accounts_doc=?,field_doc=?,pcs=?,note=?,modified=?,version=version+1 WHERE id=?",
                (*header.values(), p.get("accounts_doc") or None, p.get("field_doc") or None, pcs, clean(p.get("note"), 1000), now(), cid))
     _store(db, cid, result)
+    for h in held:  # a correction to the sheet does not release anybody's hold
+        found = db.execute("UPDATE wage_comparison_payee SET hold_note=?,hold_by=? WHERE name=? AND line IN (SELECT id FROM wage_comparison_line WHERE comparison=? AND label=?)",
+                           (h["hold_note"], h["hold_by"], h["name"], cid, h["label"])).rowcount
+        require(found, f"{h['name']} is on hold. Release the hold before removing or renaming them.")
     audit(db, u["id"], review["stage"] + " edited wages" if reviewing else "Edited draft wage comparison", "wage_comparison", cid, f"Rs.{result['total']}")
     return cid
 
@@ -525,16 +531,10 @@ def action(db, u, cid, p):
             from scanify import lock_snapshot
             lock_snapshot(db, c["snapshot"], u["id"], f"Used by wage comparison {cid}")
     elif act == "Confirm":
-        require(u["role"] == "PCS" and c["pcs"] == u["id"], "Only the assigned project coordinator can confirm this comparison.")
-        require(c["status"] == "Submitted" and note, "Confirm a submitted comparison and record what you checked.")
-        import review_flow
-        review_flow.require_stage(db, review_flow.WAGE, cid, review_flow.COORD)
-        review_flow.add_step(db, u, review_flow.WAGE, cid, review_flow.COORD, note)
-        db.execute("UPDATE wage_comparison SET status='Coordinator confirmed',confirmed_by=?,confirmed=?,confirm_note=? WHERE id=?", (u["id"], stamp, note, cid))
+        raise ValueError("Wage sheets no longer wait for the coordinator. The Signatory asks the coordinator a question on the sheet when something is unclear.")
     elif act == "Approve":
         sign(u)
-        require(c["status"] == ("Coordinator confirmed" if c["pcs"] else "Submitted"),
-                "Coordinator confirmation is required first." if c["pcs"] and c["status"] == "Submitted" else "This comparison is not awaiting approval.")
+        require(c["status"] in {"Submitted", "Coordinator confirmed"}, "This comparison is not awaiting approval.")
         import review_flow
         review_flow.require_stage(db, review_flow.WAGE, cid, review_flow.SIGN)
         _verify_unchanged(db, c)
@@ -599,6 +599,9 @@ def create_claims(db, u, cid, p):
                 continue
             if db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (payee["id"],)).fetchone():
                 skipped.append(f"{payee['name']} is already paid on this sheet")
+                continue
+            if payee["hold_note"]:
+                skipped.append(f"{payee['name']} is on hold: {payee['hold_note']}")
                 continue
             if not payee["person"]:
                 skipped.append(f"{payee['name']} has no linked team member")

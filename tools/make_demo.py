@@ -109,8 +109,10 @@ with TestClient(app) as sig:
     person = lambda **p: ok(sig.post("/api/records/people", json=p))["id"]
     pcs = person(name=PC, role="PCS", ulb=CITY, login="pc", password=PASSWORD)
     person(name="Asha Patil", role="Accounts", ulb="", login="accounts", password=PASSWORD)
+    person(name="Suresh Naik", role="Accounts", ulb="", login="accounts2", password=PASSWORD)
+    person(name="Leena Vaidya", role="Verifier", ulb="", login="verifier", password=PASSWORD)
     crew = {n: person(name=n, role="FS", pcs=pcs, ulb=CITY) for n in ("Vikas More", "Sunita Jadhav", "Kiran Shinde", "Meena Pawar")}
-    acct, pc = login("accounts"), login("pc")
+    acct, pc, ver = login("accounts"), login("pc"), login("verifier")
     for pid in ok(sig.post("/api/policies", json=dict(load_reference=True)))["ids"]:
         ok(sig.post(f"/api/policies/{pid}", json=dict(decision="Confirm", effective_from="2026-01-01", note="Demo: limits from the office charts")))
     account = iter(range(900000000101, 900000000200))
@@ -164,7 +166,7 @@ with TestClient(app) as sig:
                                                                lines=lines, **(dict(pcs=pcs) if with_pc else {}))))["id"]
 
     def checked(kind, eid, upto=2):
-        for stage, client in (("First check", acct), ("Second check", sig))[:upto]:
+        for stage, client in (("First check", acct), ("Second check", ver))[:upto]:
             ok(client.post(f"/api/review/{kind}/{eid}/step", json=dict(stage=stage, note="Checked with the bills and field data")))
 
     def wage_step(client, cid, action, note=""):
@@ -179,7 +181,7 @@ with TestClient(app) as sig:
     waiting = wages(TOWN, -3, [team("Team 3", (520, 40, 22, 0, 4), (515, 44, 22, 0, 4), ["Vikas More"]), team("Team 4", (480, 35, 18, 1, 2), (480, 35, 18, 1, 2), ["Sunita Jadhav"])], True)
     wage_step(acct, waiting, "Submit")
     confirmed = wages(CITY, -2, [team("Team 1", (690, 52, 30, 3, 6), (688, 52, 30, 3, 6), ["Vikas More", "Sunita Jadhav"])], True)
-    wage_step(acct, confirmed, "Submit"); checked("wage", confirmed); wage_step(pc, confirmed, "Confirm", "Matches the supervisor book")
+    wage_step(acct, confirmed, "Submit"); checked("wage", confirmed)
     wages(CITY, -1, [team("Team 2", (640, 58, 25, 2, 2), (642, 58, 25, 2, 2), ["Kiran Shinde", "Meena Pawar"], "7.50")])
 
     # Supervisor expense sheets.
@@ -211,6 +213,17 @@ with TestClient(app) as sig:
     anil = expense("Anil Deshmukh", VILLAGE, [line(2, "Courier", 190, "Courier"), line(6, "Xerox", 60, "Copies")])
     expense_step(acct, anil, "Submit"); checked("expense", anil, 1)
 
+    # Advances asked for by the coordinator and by Accounts, one at each step.
+    team_ids = {x["name"]: x["id"] for x in ok(pc.get("/api/advance-requests/supervisors"))["items"]}
+    for n, (client, name, amount, purpose) in enumerate((
+            (pc, "Sagar Bhosale", 3000, "Travel and hotel for the next survey week"), (acct, "Neha Kulkarni", 5000, "Hotel, 3 nights, new site"),
+            (pc, "Anil Deshmukh", 2000, "Petrol and courier"), (acct, "Prakash Gaikwad", 1500, "Daily xerox and auto by QR"))):
+        asked = ok(client.post("/api/advance-requests", json=dict(supervisor=team_ids[name], amount=str(amount), needed_on=iso(TODAY + timedelta(days=n + 1)), purpose=purpose)))["id"]
+        checked("advance", asked, min(n, 2))
+        if n == 3:
+            version = ok(sig.get(f"/api/advance-requests/{asked}"))["version"]
+            ok(sig.post(f"/api/advance-requests/{asked}/action", json=dict(action="approve", version=version)))
+
     # The hand-filled sheet for this supervisor has one bill we do not have and one amount that differs.
     known = {k: v for k, v in photo.SAMPLE.items() if k != (4, "Courier")}
     known[(6, "Petrol")] = 280
@@ -223,10 +236,11 @@ with TestClient(app) as sig:
 
 Open:  {SITE}   (double-click "{'Start red design demo.cmd' if RED else 'Start demo.cmd'}" first)
 
-Accounts:              accounts
-Signatory:             signatory
-Project coordinator:   pc
-Password for all three: {PASSWORD}
+Accounts (first check, pays):      accounts   or   accounts2
+Verifier (second check):           verifier
+Coordinator (own team's sheets):   pc
+Signatory (final approval):        signatory
+Password for all of them: {PASSWORD}
 
 A new password is made each time "Reset demo.cmd" is run.
 """, encoding="utf-8")

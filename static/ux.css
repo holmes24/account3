@@ -129,7 +129,7 @@ th{color:#4d5c6b}
 .identityChoices{border:1px solid #b9c3cd;border-radius:.6rem;display:flex;flex-wrap:wrap;gap:.5rem;padding:.7rem 1rem;margin:.75rem 0}.identityChoices legend{font-weight:650;color:#214b3b;padding:0 .3rem}.identityChoices button{display:grid;text-align:left;gap:.2rem;padding:.6rem .85rem;border:1px solid #bcc6cf;border-radius:.5rem;background:#fff;color:#283746}.identityChoices button[aria-pressed=true]{background:#174c40;color:white}.identityChoices span{font-size:.85rem}
 
 /* Checking stages, remarks and notices (Dec 2026 process sheet) */
-.rv-panel{margin:12px 0}
+.rv-panel{margin:12px 0}.rv-panel .row>input.grow{min-height:38px;padding:8px 10px;border:1px solid #cad2da;border-radius:6px;min-width:200px}
 .rv-steps{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:10px 0}
 .rv-steps li{flex:1 1 150px;border:1px solid #d9dee7;border-radius:10px;padding:8px 10px;background:#fafbfc;display:flex;flex-direction:column;gap:2px}
 .rv-steps li.done{background:#e8eef5;border-color:#bfe6cf}

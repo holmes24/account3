@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {ArrowLeftRight,Download,RefreshCw,LayoutDashboard,ReceiptText,UsersRound,Wallet,ChartColumn} from 'lucide-react';
+import {ArrowLeftRight,Download,RefreshCw,LayoutDashboard,ReceiptText,UsersRound,Wallet,ChartColumn,ClipboardCheck,Utensils,BookOpen} from 'lucide-react';
 import {dateStr,money,shortDate} from './lib';
 import {ErrorText,useLoad} from './workbench';
 
@@ -8,8 +8,9 @@ const destinations=[
  ['Payments','Payments',Wallet],['Reports','Reports',ChartColumn]
 ] as const;
 
-export function MobileNavigation({page,go}:any){
- return <nav className="quickNav" aria-label="Frequent pages">{destinations.map(([key,label,Icon])=>
+const phonePages=[...destinations,['Approvals','Approvals',ClipboardCheck],['Checking','Checking',ClipboardCheck],['Fooding','Fooding',Utensils],['Advances','Advances',Wallet],['Help','Help',BookOpen]] as const;
+export function MobileNavigation({page,go,pages}:any){
+ return <nav className="quickNav" aria-label="Frequent pages">{(pages?pages.map((p:string)=>phonePages.find(x=>x[0]===p)!):destinations).map(([key,label,Icon])=>
   <button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><Icon size={19}/>{label}</button>)}</nav>;
 }
 

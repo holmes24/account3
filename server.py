@@ -87,6 +87,9 @@ def session(req:Request):
     with connect() as db: setup=db.execute("SELECT count(*) FROM account").fetchone()[0]==0
     try: who=user(req)
     except HTTPException: who=None
+    if who:
+        import review_flow
+        with connect() as db: who=dict(who,duties=review_flow.duties(db,who))
     return dict(setup=setup,user=who,demo=os.environ.get("FIELDLEDGER_DEMO")=="1")
 
 from extensions import build_router
@@ -98,6 +101,10 @@ app.include_router(build_registers_router(user))
 from field_routes import build_router as build_links_router, build_public_router
 app.include_router(build_links_router(user))
 app.include_router(build_public_router())
+from team_expenses import build_router as build_team_router
+app.include_router(build_team_router(user))
+from advance_requests import build_router as build_advance_requests_router
+app.include_router(build_advance_requests_router(user))
 from weekly_fooding import build_router as build_fooding_router
 app.include_router(build_fooding_router(user))
 from v2_api import build_v2_router
@@ -121,6 +128,24 @@ def login(p:dict):
     with transaction() as db:
         r=db.execute("SELECT * FROM account WHERE login=?",(clean(p.get("login")),)).fetchone()
         if not r or not check_password(p.get("password",""),r["password"]): raise HTTPException(401,"Login or password is incorrect.")
+        return issue(db,r["id"])
+
+# Practice data only: move between the sample people without typing a password each time.
+def demo_only(u):
+    if os.environ.get("FIELDLEDGER_DEMO")!="1": raise HTTPException(404,"Not found.")
+    return u
+
+@app.get("/api/demo/people")
+def demo_people(u=Depends(user)):
+    demo_only(u)
+    with connect() as db: return dict(items=rows(db,"SELECT p.id,p.name,p.role FROM person p JOIN account a ON a.person=p.id WHERE p.role IN ('Accounts','Verifier','PCS','Signatory') ORDER BY CASE p.role WHEN 'Accounts' THEN 1 WHEN 'Verifier' THEN 2 WHEN 'PCS' THEN 3 ELSE 4 END,a.id"))
+
+@app.post("/api/demo/switch")
+def demo_switch(p:dict,u=Depends(user)):
+    demo_only(u)
+    with transaction() as db:
+        r=db.execute("SELECT id FROM account WHERE person=?",(p.get("person"),)).fetchone()
+        if not r: raise HTTPException(404,"That person has no login.")
         return issue(db,r["id"])
 
 @app.post("/api/logout")

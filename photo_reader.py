@@ -138,6 +138,8 @@ DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 def tidy(line):
     """The usual slips of the reader inside figures: O for 0, l for 1, a bar for a slash, and /- read as 1-."""
     line = line.translate(DIGITS)
+    # A printed rupee sign looks like the letter र to the reader: "Total र100.00", "Amount (र)".
+    line = re.sub(r"(?<![\u0900-\u097f])र(?=\s?\d|\))", "₹", line)
     line = re.sub(r"(?<=\d)[oO]|[oO](?=[\d.]*\d)(?<![A-Za-z][oO])", "0", line)
     line = re.sub(r"(?<=[\d₹])[lI](?=[\d.])", "1", line)
     line = re.sub(r"(?i)\b([rb]s[. (]{0,4}\d{1,4}0)[17]\s*[-–—]", r"\1/-", line)

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import supervisor_bills as sb
 import supervisor_expenses as se
-from database import DATA, amount, audit, clean, day, fmt, insert, now, one, require, rows
+from database import DATA, FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fs_link(
@@ -742,7 +742,7 @@ def sheet_photos(db, u):
 def read_waiting(u, photos):
     """Sheets that came by link or WhatsApp are read before anyone opens them."""
     import photo_reader
-    if u["role"] in ("Accounts", "Signatory") and photo_reader.available() and not _reading:
+    if u["role"] in FINANCE and photo_reader.available() and not _reading:
         for x in [x for x in photos if not x["read"]][:1]:
             read_later(u, x["id"])
 

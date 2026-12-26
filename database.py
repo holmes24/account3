@@ -13,8 +13,11 @@ getcontext().prec = 100
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("FIELDLEDGER_DATA", BASE / "data")).resolve()
 FIELD_ROLES = {"FS","LS","LSS","Field staff","Contractor","Photographer","FE","Vendor"}
-ROLES = {"Accounts", "Signatory", "PCS", "Auditor"} | FIELD_ROLES
-FINANCE = {"Accounts", "Signatory"}
+# Office logins. Accounts makes the first check and pays; the Verifier makes the second check and finalises the
+# figures but never pays; the Signatory gives the final approval.
+FINANCE = {"Accounts", "Verifier", "Signatory"}
+PAYERS = {"Accounts", "Signatory"}
+ROLES = FINANCE | {"PCS", "Auditor"} | FIELD_ROLES
 KINDS = {"Expenses", "Wages", "Fooding"}
 
 def now():
@@ -116,6 +119,9 @@ def init():
         db.executescript(COMPARISON_SCHEMA)
         if "team_rate" not in {r["name"] for r in db.execute("PRAGMA table_info(wage_comparison_line)")}:
             db.execute("ALTER TABLE wage_comparison_line ADD COLUMN team_rate TEXT")
+        if "hold_note" not in {r["name"] for r in db.execute("PRAGMA table_info(wage_comparison_payee)")}:
+            db.execute("ALTER TABLE wage_comparison_payee ADD COLUMN hold_note TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE wage_comparison_payee ADD COLUMN hold_by INTEGER REFERENCES person")
         from expense_policies import SCHEMA as POLICY_SCHEMA
         db.executescript(POLICY_SCHEMA)
         from expense_audit import SCHEMA as EXPENSE_AUDIT_SCHEMA
@@ -136,6 +142,8 @@ def init():
         links_migrate(db)
         from weekly_fooding import migrate as weekly_fooding_migrate
         weekly_fooding_migrate(db)
+        from advance_requests import migrate as advance_requests_migrate
+        advance_requests_migrate(db)
         db.execute("CREATE INDEX IF NOT EXISTS ix_wage_claim ON wage_comparison_payee(claim) WHERE claim IS NOT NULL")
         db.execute("CREATE INDEX IF NOT EXISTS ix_sheet_status_period ON fs_expense_sheet(status,period_end,period_start)")
         db.execute("PRAGMA user_version=8")

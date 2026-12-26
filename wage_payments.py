@@ -18,7 +18,7 @@ import secrets
 from datetime import date
 from decimal import Decimal
 
-from accounts import allow_doc, finance
+from accounts import allow_doc, finance, payer
 from database import DATA, audit, clean, day, insert, now, one, require, rows
 
 SCHEMA = """
@@ -67,7 +67,7 @@ def _payee(db, pid):
 def mark_paid(db, u, p, source="Manual"):
     """items: [{payee, utr}], with one paid_on / paid_from for the whole action.
     The same UTR on several items means one bulk transfer."""
-    finance(u)
+    payer(u)
     items = p.get("items")
     require(isinstance(items, list) and 0 < len(items) <= 2000, "Select the payees to mark as paid.")
     paid_on = _paid_on(p.get("paid_on"))
@@ -82,6 +82,7 @@ def mark_paid(db, u, p, source="Manual"):
         y = _payee(db, pid)
         who = y["name"]
         require(y["status"] == "Approved", f"{who}: the wage sheet WC-{y['comparison']:05d} is not approved.")
+        require(not y["hold_note"], f"{who} is on hold: {y['hold_note']}. Release the hold before paying.")
         require(y["beneficiary"] and y["account_no"], f"{who}: add bank details before marking paid.")
         require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), f"{who} is already marked paid.")
         utr = _utr(item.get("utr"))
@@ -98,8 +99,27 @@ def mark_paid(db, u, p, source="Manual"):
     return dict(ids=done, count=len(done), total=str(total))
 
 
-def reverse(db, u, wid, p):
+def hold(db, u, pid, p):
+    """Keep one worker's wages back, with the reason, without stopping the others on the sheet."""
     finance(u)
+    y = _payee(db, pid)
+    on, note = p.get("hold") is not False, clean(p.get("note"), 300)
+    require(y["status"] in ("Submitted", "Coordinator confirmed", "Approved"), "A worker can be held once the sheet is sent for checking.")
+    require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), f"{y['name']} is already marked paid.")
+    if on:
+        require(not y["hold_note"], f"{y['name']} is already on hold.")
+        require(len(note) >= 3, "Write why this payment is held.")
+    else:
+        require(y["hold_note"], f"{y['name']} is not on hold.")
+        require(u["role"] == "Signatory" or y["hold_by"] == u["id"], "Only the person who held this payment, or a Signatory, can release it.")
+    db.execute("UPDATE wage_comparison_payee SET hold_note=?,hold_by=? WHERE id=?", (note if on else "", u["id"] if on else None, pid))
+    audit(db, u["id"], "Held a worker's wages" if on else "Released a worker's wages", "wage_comparison", y["comparison"],
+          f"{y['name']} Rs.{y['amount']}" + (f": {note}" if note else ""))
+    return dict(id=pid)
+
+
+def reverse(db, u, wid, p):
+    payer(u)
     w = one(db, "SELECT w.*,y.name FROM wage_payment w JOIN wage_comparison_payee y ON y.id=w.payee WHERE w.id=?", (wid,))
     require(not w["reversed"], "This payment is already undone.")
     reason = clean(p.get("reason"), 500)
@@ -151,20 +171,24 @@ def by_payee(db, cid):
 def status_counts(db, u):
     """Per wage sheet: payees, paid payees and paid amount."""
     finance(u)
-    found = rows(db, """SELECT l.comparison id, y.amount, y.claim, w.amount paid_amount
+    found = rows(db, """SELECT l.comparison id, y.amount, y.claim, y.hold_note, w.amount paid_amount, w.paid_on, coalesce(p.name,'') paid_by
                      FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line
-                     LEFT JOIN wage_payment w ON w.payee=y.id AND w.reversed IS NULL""")
+                     LEFT JOIN wage_payment w ON w.payee=y.id AND w.reversed IS NULL
+                     LEFT JOIN person p ON p.id=w.author""")
     out = {}
     for row in found:
-        r = out.setdefault(str(row["id"]), dict(id=row["id"], payees=0, paid=0, paid_amount=0, direct_amount=0, linked=0))
+        r = out.setdefault(str(row["id"]), dict(id=row["id"], payees=0, paid=0, paid_amount=0, direct_amount=0, linked=0, held=0))
         if row["claim"]:
             r["linked"] += 1
             continue
         r["payees"] += 1
+        r["held"] += bool(row["hold_note"])
         r["direct_amount"] += Decimal(row["amount"])
         if row["paid_amount"] is not None:
             r["paid"] += 1
             r["paid_amount"] += Decimal(row["paid_amount"])
+            if row["paid_on"] >= r.get("paid_on", ""):
+                r.update(paid_on=row["paid_on"], paid_by=row["paid_by"])
     for r in out.values():
         r["state"] = ("Via claims" if not r["payees"] else "Paid" if r["paid"] == r["payees"]
                       else "Part paid" if r["paid"] else "Unpaid")
@@ -245,7 +269,7 @@ def _date_cell(v):
 
 def import_preview(db, u, document, default_paid_on="", default_paid_from="", commit=False):
     """Read UTRs from an uploaded bank payment sheet. Preview first; commit marks the ready rows paid."""
-    finance(u)
+    payer(u)
     doc = allow_doc(db, u, document)
     records = _read_sheet((DATA / "files" / doc["digest"]).read_bytes())
     ready, skipped = [], []

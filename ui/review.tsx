@@ -1,13 +1,13 @@
 import React,{useState} from 'react';
 import {plainDetail} from './plain';
 import {FileText,Clock3,Link2,ExternalLink,Info} from 'lucide-react';
-import {api,Modal,Field,Form,shortDate,money,badge} from './lib';
+import {api,Modal,Field,Form,shortDate,money,badge,FIN} from './lib';
 import {Checked} from './check';
 import {Identity, ExpenseGrid, LineDetails} from './sheets';
 import {PolicyCheck} from './admin';
 export function Review({c,s,user,close,updated}:any){
  const [action,A]=useState(''),[doc,D]=useState(''),[err,E]=useState(''),[pc,PC]=useState(false);
- const finance=['Signatory','Accounts'].includes(user.role),sign=user.role==='Signatory',open=['Submitted','Verified','On hold'].includes(c.stage);
+ const finance=FIN.includes(user.role),sign=user.role==='Signatory',open=['Submitted','Verified','On hold'].includes(c.stage);
  const buttons=[];if(open){buttons.push('Evidence');if(finance)buttons.push('Payee','Review line','Propose deduction');if(finance&&c.lines.some(l=>l.basis==='Claimed amount'))buttons.push('Correct amount');if(sign&&c.deduction_rows.some(x=>x.status==='Proposed'))buttons.push('Approve deduction','Decline deduction');if(user.role==='PCS')buttons.push('Confirm team');if(finance&&c.pcs&&['Wages','Fooding'].includes(c.kind))buttons.push('Record PCS confirmation');if(finance&&c.stage==='Submitted')buttons.push('Verify');if(sign&&c.stage==='Verified')buttons.push('Approve');if(finance&&c.stage==='On hold')buttons.push('Resume');if(finance)buttons.push('Hold','Reject')}else if(finance&&c.stage==='Approved'){buttons.push('Allocate payment');if(sign&&c.kind!=='Advances')buttons.push('Confirm overpayment')}
  const opts=a=>a.map(x=>[x.id,x.name]);let chosen=c.evidence.find(x=>x.id==doc)||c.evidence[0];
  return <Modal title={c.title} sub={(c.kind==='Expenses'?'Claim no. '+c.id:'FL-'+String(c.id).padStart(5,'0'))+' · '+c.kind+' · '+c.ulb} onClose={close} wide><div className="pad">{pc&&<PolicyCheck c={c} close={()=>PC(false)} updated={updated}/>}{finance&&c.kind==='Expenses'&&<button className="soft" onClick={()=>PC(true)}>Verify against expense policies</button>}<div className="row spread"><span>{s.people.find(x=>x.id===c.person)?.name} · {shortDate(c.start)} – {shortDate(c.end)}</span>{badge(c.stage)}</div><div className="balancebar">{[['Claimed / revised',c.gross],['Approved deductions',c.deductions],['Rejected amount',c.rejected],['On hold',c.hold_amount],['Matched advances',c.advances],['Company QR',c.qr],['Direct payments',c.direct],[Number(c.recoverable)>0?'Recoverable':'Remaining payable',Number(c.recoverable)>0?c.recoverable:c.payable]].map(([l,v])=><div key={l}><small>{l}</small><b>{money(v)}</b></div>)}</div>

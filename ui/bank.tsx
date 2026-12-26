@@ -1,7 +1,7 @@
 import {wageWeek} from './periods';
 import React,{useEffect,useState} from 'react';
 import {Plus,Download,Pencil,Trash2,RotateCcw,CheckCircle2,Upload,Undo2} from 'lucide-react';
-import {api,sum} from './lib';
+import {api,sum,PAYERS} from './lib';
 import {InDates} from './supervisor-pay';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
@@ -144,18 +144,20 @@ export function BankDetailsPage(){
 }
 
 /** On a wage comparison: pick saved bank details per payee, or add new ones, at any time including after approval. */
-export function PayeeBank({c,changed}:any){
+export function PayeeBank({c,changed,user}:any){
+ const canPay=PAYERS.includes(user?.role);
+ const hold=async(p:any)=>{let note='';if(!p.hold_note){const t=window.prompt(`Hold ${p.name}'s wages (${inr(p.amount)})? Type the reason. The others on the sheet can still be paid.`);if(t===null)return;if(t.trim().length<3){M('Type the reason to hold this pay.');return}note=t}try{await api(`wage-comparisons/payees/${p.id}/hold`,{hold:!p.hold_note,note});M('');await load();changed&&changed()}catch(x:any){M(x.message)}};
  const [list,err,load]=useLoad<any[]>('wage-comparisons/'+c.id+'/payees',[c.id,c.version]);
  const [saved,,reloadSaved]=useLoad<any>('bank-details',[]);
  const [adding,A]=useState<any>(null),[msg,M]=useState('');
  const all=saved?.items||[];
- const closed=['Rejected','Revised'].includes(c.status);
+ const closed=['Rejected','Revised'].includes(c.status)||!canPay;
  const assign=async(pid:number,bid:any)=>{await api('wage-comparisons/payees/'+pid+'/bank',{beneficiary:bid?Number(bid):null});M('');await load();changed&&changed()};
  const rank=(p:any)=>{const n=(p.name||'').trim().toLowerCase();const code=String(p.book_ref||'');const hit=(b:any)=>[b.employee_name,b.name].some(x=>(x||'').trim().toLowerCase()===n)||(code&&b.emp_code===code)||(b.used_for||'').toLowerCase().split(',').includes(n);const pool=all.filter((b:any)=>!b.archived||b.id===p.beneficiary);return [...pool.filter(hit),...pool.filter(b=>!hit(b))].map(b=>({...b,match:hit(b)}))};
  const direct=(list||[]).filter(p=>!p.claim);
- const missing=direct.filter(p=>!p.beneficiary).length;
+ const missing=direct.filter(p=>!p.beneficiary&&!p.hold_note).length;
  const approved=c.status==='Approved';
- const payable=(list||[]).filter(p=>approved&&!p.claim&&!p.payment&&p.beneficiary);
+ const payable=(list||[]).filter(p=>approved&&canPay&&!p.claim&&!p.payment&&p.beneficiary&&!p.hold_note);
  const paidRows=direct.filter(p=>p.payment);
  const [sel,Sel]=useState<number[]>([]),[paidOn,PO]=useState(today());
  const [paidFrom,PF]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');
@@ -170,15 +172,15 @@ export function PayeeBank({c,changed}:any){
   Sel([]);M('');PM(`Marked ${r.count} payee(s) paid · ₹${Number(r.total).toLocaleString('en-IN')}.`);await load();changed&&changed()};
  const [pc,PC]=useState(c.pc_name||''),[pcMsg,PM]=useState('');
  const opts=usePayOptions(c.wage_type==='FE wages'?'FE WAGES':'REGULAR WAGES');
- return <Section title="Bank payment details" sub={c.status==='Approved'?'Choose an account for each person, then download the bank payment sheet.':'You can add these now or after approval. They never change the wages.'}
-  actions={<>{c.status==='Approved'&&direct.length>0&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
+ return <Section title={canPay?'Bank payment details':'Workers’ pay'} sub={!canPay?'Hold a worker’s pay here when something is not clear. Accounts adds the bank details and pays.':c.status==='Approved'?'Choose an account for each person, then download the bank payment sheet.':'You can add these now or after approval. They never change the wages.'}
+  actions={<>{canPay&&c.status==='Approved'&&direct.length>0&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
   <ErrorText e={err}/>
-  <div className="fields six">
+  {canPay&&<div className="fields six">
    <L label="PC name for this sheet"><input value={pc} onChange={e=>PC(e.target.value)} placeholder="e.g. Vaibhav Sir"/></L>
    <div className="field"><span>&nbsp;</span><Busy cls="soft" label="Save PC name" disabled={pc===(c.pc_name||'')} run={async()=>{await api('wage-comparisons/'+c.id+'/pc-name',{pc_name:pc});PM('PC name saved.');changed&&changed()}}/></div>
    {c.status==='Approved'&&opts.fields}
-  </div>{pcMsg&&<Note>{pcMsg}</Note>}
-  {missing>0&&<Note kind="warn">{missing} payee(s) have no bank details yet.</Note>}
+  </div>}{pcMsg&&<Note>{pcMsg}</Note>}
+  {canPay&&missing>0&&<Note kind="warn">{missing} payee(s) have no bank details yet.</Note>}
   {approved&&(list||[]).length>0&&<div className="paybar">
    <div className="paybar-sum"><b>{paidRows.length} of {direct.length} paid directly</b><small>₹{sumAmt(paidRows).toLocaleString('en-IN')} paid · ₹{sumAmt(direct.filter(p=>!p.payment)).toLocaleString('en-IN')} to pay</small></div>
    {payable.length>0&&<><L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
@@ -187,17 +189,17 @@ export function PayeeBank({c,changed}:any){
   </div>}
   <div className="dt-wrap dt-cards"><table className="dt"><thead><tr>{approved&&<th style={{width:28}}>{payable.length>0&&<input type="checkbox" aria-label="Select all unpaid" checked={payable.length>0&&chosen.length===payable.length} onChange={e=>Sel(e.target.checked?payable.map(p=>p.id):[])}/>}</th>}<th>Payee</th><th>Worker / Team</th><th className="num">Amount</th><th>Bank details</th><th></th>{approved&&<th>Payment</th>}</tr></thead><tbody>
    {(list||[]).map(p=><React.Fragment key={p.id}><tr className={p.payment?'rowpaid':''}>
-    {approved&&<td data-label="Tick when paid">{!p.claim&&!p.payment&&p.beneficiary&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
+    {approved&&<td data-label="Tick when paid">{canPay&&!p.claim&&!p.payment&&p.beneficiary&&!p.hold_note&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
     <td data-label="Payee"><b>{p.name}</b>{p.holder&&p.holder!==p.name&&<small className="block muted">Paid to {p.holder}{p.relation?' ('+p.relation+')':''}</small>}</td>
-    <td data-label="Worker / Team">{p.label}</td><td data-label="Amount" className="num">{inr(p.amount)}</td>
+    <td data-label="Worker / Team">{p.label}{p.hold_note&&<small className="fs-red"><b>On hold:</b> {p.hold_note}</small>}{['Submitted','Coordinator confirmed','Approved'].includes(c.status)&&!p.payment&&!p.claim&&(!p.hold_note||user?.role==='Signatory'||p.hold_by===user?.id)&&<button className="textbtn small block" onClick={()=>hold(p)}>{p.hold_note?'Release the hold':'Hold pay'}</button>}</td><td data-label="Amount" className="num">{inr(p.amount)}</td>
     <td data-label="Bank details">{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
      <option value="">No bank details</option>{rank(p).map(b=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>}</td>
     <td>{!closed&&!p.payment&&<button className="soft small" onClick={()=>A(adding?.id===p.id?null:p)}><Plus size={13}/>New</button>}</td>
-    {approved&&<td data-label="Payment">{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
+    {approved&&<td data-label="Payment">{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:p.hold_note?<span className="pill red">On hold</span>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
     {adding?.id===p.id&&<tr><td colSpan={7}><BankForm initial={{employee_name:p.name,emp_code:p.book_ref||(p.qr_emp_id?String(p.qr_emp_id):''),ulb:c.ulb,source:c.wage_type==='FE wages'?'FE':'Scanify'}}
      cancel={()=>A(null)} onSaved={async(bid:number)=>{A(null);await reloadSaved();await assign(p.id,bid)}}/></td></tr>}
    </React.Fragment>)}</tbody></table></div>
-  <p className="muted small">★ marks accounts saved or used before for this employee.{approved?' After finance transfers the money, tick the paid rows and press Mark paid. Paid rows lock their bank details; use Cancel if a transfer is returned.':' Payments can be marked once the sheet is approved.'}</p>
+  {canPay&&<p className="muted small">★ marks accounts saved or used before for this employee.{approved?' After finance transfers the money, tick the paid rows and press Mark paid. Paid rows lock their bank details; use Cancel if a transfer is returned.':' Payments can be marked once the sheet is approved.'}</p>}
   {msg&&<Note kind="warn">{msg}</Note>}
  </Section>
 }

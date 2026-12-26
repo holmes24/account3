@@ -24,7 +24,7 @@ import re
 import secrets
 from decimal import Decimal
 
-from accounts import allow_doc, finance, sign
+from accounts import allow_doc, finance, payer, sign
 from database import DATA, audit, clean, day, fmt, insert, now, one, require, rows
 
 STATUSES = ["Draft", "Submitted", "Approved", "Rejected"]
@@ -163,6 +163,24 @@ def summary(db, s):
                                         (s["id"], s["supervisor"], s["period_start"], s["period_end"])).fetchone()[0]))
 
 
+def over_taken(db, s):
+    """How much more is taken off (company QR, holds, returns) than the passed amount, beyond what advances carry forward."""
+    import supervisor_settlement
+    excess = _d((s.get("settlement") or {}).get("excess"))
+    return max(excess - sum(supervisor_settlement.carried(db, s["id"]).values(), Decimal(0)), Decimal(0)) if excess > 0 else Decimal(0)
+
+
+def _over_text(rest):
+    return f"The company QR payments, held and other amounts taken off are {_inr(rest)} more than the passed amount. Reduce them first."
+
+
+def guard_over_taken(db, u, sheet_id, was):
+    """A correction while checking may not push the sheet into a minus that no advance explains."""
+    import supervisor_expenses as se
+    rest = over_taken(db, se.detail(db, u, sheet_id))
+    require(rest <= 0 or rest <= was, _over_text(rest))
+
+
 def _blockers(db, s):
     out = []
     if not s.get("lines"):
@@ -176,10 +194,9 @@ def _blockers(db, s):
     st = s.get("settlement") or {}
     if _d(st.get("excess")) > 0:
         # A minus sheet is allowed when advances make it minus: the supervisor owes the difference, which stays on Advances.
-        import supervisor_settlement
-        rest = _d(st["excess"]) - sum(supervisor_settlement.carried(db, s["id"]).values(), Decimal(0))
+        rest = over_taken(db, s)
         if rest > 0:
-            out.append(f"The company QR payments and other amounts taken off are {_inr(rest)} more than the passed amount. Reduce them first.")
+            out.append(_over_text(rest))
     elif _d((s.get("checks") or {}).get("payable_total")) <= 0 and not st.get("adjustments") and _d(st.get("faulty_hold")) <= 0:
         out.append("Nothing is payable to the supervisor on this sheet.")
     return out
@@ -227,6 +244,8 @@ def action(db, u, sheet_id, p):
         require(not held, f"{len(held)} bill(s) are marked faulty and their amount is held ({_inr(sum((_d(f['held']) for f in held), Decimal(0)))}). "
                 "On each, press \"Bill is fine now\" (pay it) or \"Don't pay this bill\" (cut it) before approving.")
         require(payable > 0 or s.get("settlement", {}).get("adjustments"), "Nothing is payable on this sheet.")
+        rest = over_taken(db, s)
+        require(rest <= 0, _over_text(rest))
         db.execute("UPDATE fs_expense_sheet SET status='Approved',approved_by=?,approved_at=?,approve_note=?,approved_amount=? WHERE id=?",
                    (u["id"], stamp, note, fmt(payable), sheet_id))
         event, detail = "Approved for payment", f"Approved {_inr(payable)}" + (f". {note}" if note else "")
@@ -264,7 +283,7 @@ def action(db, u, sheet_id, p):
 def set_bank(db, u, sheet_id, p):
     """Choose the saved bank account the supervisor is paid to. Allowed at any step until fully paid."""
     import supervisor_expenses as se
-    finance(u)
+    payer(u)
     s = _sheet(db, sheet_id)
     require((s.get("status") or "Draft") != "Rejected", "This sheet is rejected.")
     if s.get("status") == "Approved":
@@ -311,7 +330,7 @@ def mark_paid(db, u, p, source="Manual"):
     a smaller amount is a part payment. The same UTR on several items means one bulk transfer.
     mode: Bank transfer (needs the saved bank account and UTR), UPI (UPI transaction ID; paid_to = UPI ID or phone),
     Cash (voucher number optional; paid_to = who received it) or Cheque (cheque number)."""
-    finance(u)
+    payer(u)
     require(p.get("signed_sheet") is True, "Confirm that the final expense sheet was signed before recording payment.")
     items = p.get("items")
     require(isinstance(items, list) and 0 < len(items) <= 2000, "Choose the sheets to mark as paid.")
@@ -360,7 +379,7 @@ def mark_paid(db, u, p, source="Manual"):
 
 def reverse(db, u, wid, p):
     import supervisor_expenses as se
-    finance(u)
+    payer(u)
     w = one(db, "SELECT w.*,e.name FROM fs_payment w JOIN fs_expense_sheet e ON e.id=w.sheet WHERE w.id=?", (wid,))
     require(not w["reversed"], "This payment is already cancelled.")
     reason = clean(p.get("reason"), 500)
@@ -557,7 +576,7 @@ def _write(title, subtitle, items, paid_from, remark):
 
 
 def bank_sheet(db, u, sheet_id, paid_from="", remark=""):
-    finance(u)
+    payer(u)
     s = _payable(db, sheet_id)
     require(s["status"] == "Approved", "Approve the sheet before preparing its bank payment sheet.")
     require(s["account_no"], "Choose the bank account for this supervisor first.")
@@ -572,7 +591,7 @@ def bank_sheet(db, u, sheet_id, paid_from="", remark=""):
 def period_sheet(db, u, start, end, paid_from="", remark="", unpaid_only=True):
     """Every approved supervisor sheet whose expense period lies inside start..end, in one Excel.
     Supervisors still missing bank details are listed and highlighted red, so nobody is silently left out."""
-    finance(u)
+    payer(u)
     start, end = day(start), day(end)
     require(start <= end, "Check the dates.")
     ids = [r["id"] for r in rows(db, "SELECT id FROM fs_expense_sheet WHERE status='Approved' AND period_start>=? AND period_end<=? "
@@ -613,7 +632,7 @@ def _read_sheet(raw):
 
 def import_preview(db, u, document, default_paid_on="", default_paid_from="", commit=False, signed_sheet=False):
     import wage_payments as wp
-    finance(u)
+    payer(u)
     doc = allow_doc(db, u, document)
     records = _read_sheet((DATA / "files" / doc["digest"]).read_bytes())
     ready, skipped, utr_count = [], [], {}

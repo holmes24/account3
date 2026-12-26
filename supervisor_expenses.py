@@ -14,7 +14,7 @@ instead of creating a second one. Every change is kept in the sheet's history wi
 import json
 from decimal import Decimal
 
-from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
+from database import FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 import expense_format
 
@@ -60,6 +60,9 @@ def _route(text):
     return {w for w in re.findall(r"[a-z]+", str(text or "").casefold()) if len(w) > 2 and w not in STOP_WORDS}
 
 
+TRIP_ELSEWHERE = "Same trip is on "
+
+
 def shared_trips(db, s, line):
     """The same trip on another supervisor's sheet: same date, a travel category on both, and the same places named."""
     mine = _route(line["description"])
@@ -76,10 +79,10 @@ def shared_trips(db, s, line):
         common = mine & theirs
         if len(common) >= min(2, len(mine), len(theirs)) and len(common) * 2 >= min(len(mine), len(theirs)):
             total = fmt(sum((Decimal(v) for k, v in amounts.items() if k in TRAVEL), Decimal(0)))
-            found.append(f"Same trip is on {o['name']}'s sheet too ('{o['description']}', ₹{total}). Make sure it is paid only once.")
+            found.append(f"{TRIP_ELSEWHERE}{o['name']}'s sheet too ('{o['description']}', ₹{total}). Make sure it is paid only once.")
     return found
-READERS = {"Accounts", "Signatory", "Auditor"}
-WRITERS = {"Accounts", "Signatory"}
+READERS = FINANCE | {"Auditor"}
+WRITERS = FINANCE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fs_pc(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, phone TEXT NOT NULL DEFAULT '',
@@ -125,8 +128,22 @@ def migrate(db):
 # with stable codes (PC-0001, FS-0001). Each one is mirrored to a person row (role PCS / FS) so the expense
 # claim register and its filters use the same list.
 
+def _coordinator_login(db, name):
+    """The one coordinator who can sign in under this name and is not yet linked to the PC list."""
+    found = rows(db, "SELECT p.id FROM person p JOIN account a ON a.person=p.id WHERE p.role='PCS' AND p.name=? COLLATE NOCASE "
+                     "AND p.id NOT IN (SELECT person FROM fs_pc WHERE person IS NOT NULL)", (name,))
+    return found[0]["id"] if len(found) == 1 else None
+
+
 def _sync_pc(db, pid):
     pc = one(db, "SELECT * FROM fs_pc WHERE id=?", (pid,))
+    # A PC typed on a bill and the coordinator's login are the same person: without this link the sheets never reach that login.
+    if not (pc["person"] and db.execute("SELECT 1 FROM account WHERE person=?", (pc["person"],)).fetchone()):
+        login = _coordinator_login(db, pc["name"])
+        if login:
+            db.execute("UPDATE fs_pc SET person=? WHERE id=?", (login, pid))
+            db.execute("UPDATE person SET pcs=? WHERE pcs=? AND pcs IS NOT NULL", (login, pc["person"]))
+            pc["person"] = login
     if not pc["code"]:
         db.execute("UPDATE fs_pc SET code=? WHERE id=?", (f"PC-{pid:04d}", pid))
     if pc["person"] and db.execute("SELECT 1 FROM person WHERE id=?", (pc["person"],)).fetchone():
@@ -710,7 +727,7 @@ def bill_status(db, u, line_id, p):
     note = clean(p.get("note"), 200)
     label = f"{_ddmm(x['date'])} {x['description'] or ''}".strip()
     if act == "pending":
-        require(not d.get("bill_pending"), "This line is already waiting for its bill.")
+        require(not d.get("bill_pending") or note, "This line is already waiting for its bill.")
         d["bill_pending"] = True
         d.pop("bill_received", None)
         if note:

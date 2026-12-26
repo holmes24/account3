@@ -2,7 +2,7 @@
 from decimal import Decimal
 
 import expense_policies as policies
-from database import amount, audit, balances, clean, fmt, insert, now, one, require, rows
+from database import FINANCE, amount, audit, balances, clean, fmt, insert, now, one, require, rows
 from worksheets import hydrate_lines
 
 SCHEMA = """
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS expense_audit_line(
 
 
 def reviewer(user):
-    require(user["role"] in {"Auditor", "Accounts", "Signatory"}, "An expense reviewer login is required.")
+    require(user["role"] in FINANCE | {"Auditor"}, "An expense reviewer login is required.")
 
 
 def listing(db, user):

@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {CalendarDays,Download,FileText,Plus,Utensils} from 'lucide-react';
-import {api,badge,Empty,Field,Form,Modal,money,shortDate} from './lib';
+import {api,badge,Empty,Field,Form,Modal,money,shortDate,FIN} from './lib';
 
 const meals=[['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner']] as const;
 const dateValue=(value:string)=>new Date(value+'T12:00:00');
@@ -22,7 +22,7 @@ export function FoodingRoster({s,user,onCreate}:any){
  async function nextWeek(){Sv(true);E('');try{const r=await api('fooding-rosters/'+selected.id+'/next-week',{});await refresh();await open(r.id)}catch(x:any){E(x.message||'Could not prepare next week.')}finally{Sv(false)}}
  const confirmable=user?.role==='PCS'&&selected?.pcs===user?.id;
  const signable=user?.role==='Signatory';
- const finance=['Accounts','Signatory'].includes(user?.role);
+ const finance=FIN.includes(user?.role);
  return <>
   <section className="rosterIntro"><div className="rosterIntroIcon"><Utensils size={20}/></div><div><h2>Weekly fooding advance</h2><p>One roster covers Monday to Sunday. Meal claims inside regular expenses stay in the separate Expense meal claim tab.</p></div></section>
   <section className="panel rosterPanel"><div className="panelhead"><div><h2>Roster register</h2><p className="muted">Prepare the meal plan, get the coordinator’s confirmation, then request signatory approval. Recording a payment is a separate step.</p></div></div>

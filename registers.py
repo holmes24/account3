@@ -271,8 +271,8 @@ def dashboard(db, u, start="", end="", ulb=""):
     rosters = rows(db, "SELECT * FROM fooding_roster WHERE status IN ('Pending coordinator review','Coordinator confirmed')")
     import weekly_fooding as wf
     weekly = [wf.status(x) for x in rows(db, wf.ITEM_SQL) if (not ulb or x["ulb"] == ulb) and _in(x["week_end"], start, None) and _in(x["week_start"], None, end)]
-    pending_pcs = weekly.count("With coordinator") + sum(1 for c in comparisons if c["status"] == "Submitted" and c["pcs"]) + sum(1 for r in rosters if r["status"] == "Pending coordinator review")
-    pending_sign = (sum(1 for c in comparisons if (c["status"] == "Coordinator confirmed") or (c["status"] == "Submitted" and not c["pcs"]))
+    pending_pcs = weekly.count("With coordinator") + sum(1 for r in rosters if r["status"] == "Pending coordinator review")
+    pending_sign = (sum(1 for c in comparisons if c["status"] in {"Submitted", "Coordinator confirmed"})
                     + sum(1 for r in rosters if r["status"] == "Coordinator confirmed") + len(by_stage.get("Verified", []))
                     + db.execute("SELECT count(*) FROM deduction WHERE status='Proposed'").fetchone()[0] + fs_waiting + weekly.count("Coordinator approved"))
     sync_failures = db.execute("SELECT count(*) FROM scanify_job AS job WHERE status IN ('Failed','Partially failed') AND id>(SELECT coalesce(max(id),0) FROM scanify_job WHERE status='Succeeded' AND kind=job.kind)").fetchone()[0]

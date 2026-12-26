@@ -1,9 +1,10 @@
 import React,{useEffect,useState} from 'react';
 import {Bell,Check,Download,MessageSquareWarning,Plus,X} from 'lucide-react';
-import {api,Modal} from './lib';
+import {api,Modal,FIN} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,Signed} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {STAGE} from './hub';
+import {ActionBar,Steps,useReview} from './process';
 
 /* Checking stages, remarks, notices, the coordinator's view, the review timeline and the wage registers
    (entry books, back-dated plates), from the Dec 2026 process sheet. */
@@ -17,29 +18,16 @@ export function CompanyQrAmount({line,category}:any){
  return Number(paid)>0?<small style={{display:'block',color:'#11675b',whiteSpace:'nowrap'}}>Company QR {inr(paid)}</small>:line.details?.category_modes?.[category]?<small style={{display:'block'}}>{line.details.category_modes[category]}</small>:null;
 }
 
-const STAGE_HELP:any={'First check':'Accounts checks the sheet against the bills and the field data.','Second check':'A second person in Accounts checks it again.','Coordinator review':'The coordinator reviews it, or Accounts records what the coordinator said.','Signatory approval':'The authorised signatory approves it for payment.'};
 const KIND_TONE:any={Hold:'red',Pending:'amber','Rate change':'amber','Deduction to make':'amber','Reverse a deduction':'amber',Query:'blue',Other:'grey'};
-const late=(t:any)=>t&&t.late?<span className="pill red">Late: {t.working_days} working days</span>:t?<span className="pill grey">{t.working_days} working day{t.working_days===1?'':'s'} so far</span>:null;
 
-/** The checking stages of one sheet, what to do next, and its remarks. Shown on a sheet once it is sent for checking. */
-export function ReviewPanel({entity,id,user,changed,unsaved}:any){
- const [d,err,load]=useLoad<any>(`review/${entity}/${id}`,[id]);
- const [note,N]=useState(''),[e,E]=useState('');
- const [edits,edit]=useState<any>({}),[decision,decide]=useState('');
- const [editing,showEditor]=useState(false);
- if(err)return <ErrorText e={err}/>;if(!d)return null;
- const at=d.stage;const coord=at==='Coordinator review';
- const own=user?.role==='PCS';
+/** Deduction review and remarks of one sheet. The steps and the buttons are in process.tsx. */
+export function ReviewPanel({rv,user,changed}:any){
+ const {d,entity,id,edits,edit,decision,decide,editing,showEditor}=rv;
+ if(!d)return null;
+ const at=d.stage,coord=at==='Coordinator review';
  const recheck=Object.keys(d.proposal||{}).length>0;
  const change=(line:any,patch:any)=>edit({...edits,[line.id]:{...edits[line.id],...patch}});
- const doStep=async()=>{E('');try{await api(`review/${entity}/${id}/step`,{stage:at,note,version:d.sheet.version,edits,decision});N('');edit({});decide('');showEditor(false);await load();changed&&await changed()}catch(x:any){E(x.message)}};
- return <div className="panel pad rv-panel">
-  <div className="row spread"><h3 style={{margin:0}}>Checking</h3>{at&&late(d.timing)}</div>
-  <ol className="rv-steps">{d.stages.map((s:any)=><li key={s.stage} className={s.done?'done':s.current?'now':''}>
-   <b>{s.done?<Check size={13}/>:null} {s.stage}</b>
-   <small>{s.done?(s.stage==='Signatory approval'?`Approved ${when(s.at)}`:`${s.by}${s.on_behalf?' for '+s.on_behalf:''}${s.at?' · '+when(s.at):''}`):s.current?'Waiting':'Not yet'}</small>
-   {s.done&&s.note&&s.stage!=='Signatory approval'&&<small className="muted">“{s.note}”</small>}</li>)}</ol>
-  {at&&<p className="muted small" style={{margin:'6px 0'}}>{at==='Second check'&&d.can?.single_checker_test?'Local testing: you can complete the second check with the same login.':STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
+ return <div className="panel pad rv-panel" id="sheet-remarks">
   {/* During the two checks, bills are corrected in the Expense lines table itself. */}
   {d.editable?.length>0&&(coord||recheck)&&<div className="wb-grid">
    {recheck?<><Note>The PC proposed deductions. Both checks must review the amounts before final approval.</Note>
@@ -62,45 +50,40 @@ export function ReviewPanel({entity,id,user,changed,unsaved}:any){
      </tr>)
     })}</tbody></table></div></>}
   </div>}
-  {d.can.check&&<div className="row gap wrap"><button className="primary" disabled={unsaved} onClick={doStep}><Check size={14}/>{Object.keys(edits).length?'Save edits and mark':'Mark'} {at.toLowerCase()} done</button>
-   {unsaved?<span className="small"><b>Save or undo your bill changes above first.</b></span>:<span className="muted small">To note what you checked, add a remark of the kind “{d.kinds[0]}” below before pressing this.</span>}</div>}
-  {d.can.coordinator&&<><div className="row gap wrap">
-   <input className="grow" value={note} onChange={x=>N(x.target.value)} placeholder={own?'What you checked (required)':`What ${d.sheet.coordinator_name||'the coordinator'} said, e.g. checked on call, OK (required)`} aria-label="Coordinator's review"/>
-   <button className="primary" onClick={doStep}>{own?'Mark coordinator review done':`Record ${d.sheet.coordinator_name||'coordinator'}'s review`}</button>
-  </div><p className="muted small rv-help">This is the coordinator's answer for the record. It is saved with the review stage and does not print on the sheet.</p></>}
-  {d.can.why_not&&<Note kind="warn">{d.can.why_not}</Note>}
-  <ErrorText e={e}/>
-  <Remarks d={d} entity={entity} id={id} user={user} reload={async()=>{await load();changed&&await changed()}}/>
+  <Remarks d={d} entity={entity} id={id} user={user} form={rv.ask} F={rv.Ask} reload={async()=>{await rv.load();changed&&await changed()}}/>
  </div>;
 }
 
-function Remarks({d,entity,id,user,reload}:any){
- const [form,F]=useState<any>(null),[reply,R]=useState<any>({}),[e,E]=useState('');
+function Remarks({d,entity,id,user,reload,form,F}:any){
+ const [reply,R]=useState<any>({}),[call,Call]=useState<any>({}),[e,E]=useState('');
  const run=async(path:string,body:any)=>{E('');try{await api(path,body);F(null);R({});await reload()}catch(x:any){E(x.message)}};
  const NOTE=d.kinds[0];
  const notes=d.remarks.filter((r:any)=>r.status==='Note');
  const open=d.remarks.filter((r:any)=>r.status!=='Closed'&&r.status!=='Note'),closed=d.remarks.filter((r:any)=>r.status==='Closed');
- const isNote=form?.kind===NOTE;
+ const isNote=form?.kind===NOTE,ASK='Question for coordinator',coordinator=d.sheet.coordinator_name;
  const noteItem=(r:any)=><div key={r.id} className="rv-remark closed"><div className="row gap wrap"><span className="pill good"><Check size={12}/>Checked</span>{r.stage&&<b className="small">{r.stage}</b>}{r.row_ref&&<b className="small">{r.row_ref}</b>}<span className="muted small">{r.by_name} · {when(r.at)}</span></div><p>{r.text}</p></div>;
- const fin=['Accounts','Signatory'].includes(user?.role);
+ const fin=FIN.includes(user?.role);
+ const waits=(r:any)=>r.status==='Open'&&r.kind===ASK&&d.coordinator_login;
  const item=(r:any)=><div key={r.id} className={'rv-remark '+(r.status==='Closed'?'closed':'')}>
   <div className="row gap wrap"><span className={'pill '+(KIND_TONE[r.kind]||'grey')}>{r.kind}</span>{r.row_ref&&<b className="small">{r.row_ref}</b>}<span className="muted small">{r.by_name} · {when(r.at)}</span>{r.status!=='Open'&&<span className={'pill '+(r.status==='Closed'?'good':'blue')}>{r.status==='Closed'?'Closed':'Answered'}</span>}</div>
   <p>{r.text}</p>
   {r.reply&&<p className="rv-reply"><b>Answer:</b> {r.reply} <span className="muted small">· {r.reply_name}, {when(r.reply_at)}</span></p>}
   {r.status==='Closed'&&<p className="muted small">Closed by {r.closed_name} {when(r.closed_at)}{r.close_note?': '+r.close_note:''}</p>}
   {r.status!=='Closed'&&<div className="row gap wrap">
-   {fin&&<><input className="grow" value={reply[r.id]||''} onChange={x=>R({...reply,[r.id]:x.target.value})} placeholder="Type the answer" aria-label="Answer"/><button className="soft small" onClick={()=>run(`review/remarks/${r.id}/reply`,{text:reply[r.id]||''})}>Answer</button></>}
+   {fin&&waits(r)&&!call[r.id]&&<><span className="small">Waiting for {coordinator} to answer.</span>{d.can.answer_call&&<button className="textbtn small" onClick={()=>Call({...call,[r.id]:true})}>They answered on a call</button>}</>}
+   {(fin?!waits(r)||call[r.id]:user?.role==='PCS'&&d.sheet.coordinator===user.id)&&r.status==='Open'&&<><input className="grow" value={reply[r.id]||''} onChange={x=>R({...reply,[r.id]:x.target.value})} placeholder="Type the answer" aria-label="Answer"/><button className="soft small" onClick={()=>run(`review/remarks/${r.id}/reply`,{text:reply[r.id]||''})}>Answer</button></>}
    {(user?.role==='Signatory'||user?.id===r.person)&&<button className="soft small" onClick={()=>run(`review/remarks/${r.id}/close`,{})}><Check size={13}/>Close remark</button>}
+   {r.status==='Answered'&&user?.role!=='Signatory'&&user?.id!==r.person&&<span className="small">{r.by_name} or the Signatory closes it.</span>}
   </div>}
  </div>;
  return <div className="rv-remarks">
   <div className="row spread"><h4 style={{margin:'14px 0 6px'}}>Remarks {open.length>0&&<span className="pill amber">{open.length} open</span>}</h4>
-   {d.can.remark&&!form&&<button className="soft small" onClick={()=>F({kind:NOTE,text:'',row_ref:''})}><Plus size={13}/>Add a remark</button>}</div>
-  {!form&&<p className="muted small rv-help" style={{marginTop:0}}>Use a remark to note what you checked, or to raise a problem (query, hold, rate change, deduction). A problem shows as a notice and must be closed before approval; a “checked” note does not.</p>}
+   {d.can.remark&&!form&&<span className="row gap wrap"><button className="soft small" onClick={()=>F({kind:NOTE,text:'',row_ref:''})}><Plus size={13}/>Add a remark</button></span>}</div>
+  {!form&&<p className="muted small rv-help" style={{marginTop:0}}>Write a question, a hold or a deduction here. It must be answered and closed before the final approval. A “Checked, OK” note does not stop it.</p>}
   {form&&<div className="fields rv-form">
-   <L label="Kind"><select value={form.kind} onChange={x=>F({...form,kind:x.target.value})}>{d.kinds.map((k:string)=><option key={k}>{k}</option>)}</select></L>
+   <L label="Kind"><select value={form.kind} onChange={x=>F({...form,kind:x.target.value})}>{d.kinds.filter((k:string)=>k!==ASK||coordinator).map((k:string)=><option key={k}>{k}</option>)}</select></L>
    <L label="Row (optional)"><input value={form.row_ref} onChange={x=>F({...form,row_ref:x.target.value})} placeholder="e.g. 12/11 auto, or Rajesh"/></L>
-   <L label={isNote?'What you checked':'Remark'} wide><input value={form.text} onChange={x=>F({...form,text:x.target.value})} placeholder={isNote?'e.g. Bills matched with Tracko km':"e.g. Hold Aman's payment until the book is received"}/></L>
+   <L label={isNote?'What you checked':'Remark'} wide><input value={form.text} onChange={x=>F({...form,text:x.target.value})} placeholder={form.kind===ASK?'e.g. Why did Rajesh do 40 plates less this week?':isNote?'e.g. Bills matched with Tracko km':"e.g. Hold Aman's payment until the book is received"}/></L>
    <p className="muted small rv-help" style={{gridColumn:'1/-1',margin:0}}>{isNote?`Saved against ${d.stage?d.stage.toLowerCase():'this sheet'} in the history. No notice is sent and it does not stop approval.`:'Sends a notice to everyone. The sheet cannot be approved until this remark is answered and closed.'}</p>
    <div className="row gap"><button className="primary small" onClick={()=>run(`review/${entity}/${id}/remarks`,form)}>{isNote?'Save note':'Save remark'}</button><button className="textbtn small" onClick={()=>F(null)}>Cancel</button></div>
   </div>}
@@ -150,7 +133,7 @@ export function SheetFacts({s,id,canWrite,changed}:any){
 
 /** Bell at the top of every screen: open remarks, sheets waiting for you, and late reviews. */
 export function NoticeBell({user,open}:any){
- const [d,,load]=useLoad<any>(user&&['Accounts','Signatory','PCS','Auditor'].includes(user.role)?'review/notices':null,[user?.id]);
+ const [d,,load]=useLoad<any>(user&&[...FIN,'PCS','Auditor'].includes(user.role)?'review/notices':null,[user?.id]);
  const [show,S]=useState(false);
  useEffect(()=>{const t=setInterval(()=>load(),60000);return()=>clearInterval(t)},[user?.id]);
  if(!d)return null;
@@ -175,7 +158,7 @@ export function ReviewDesk({user,open}:any){
  const pcs=user?.role==='PCS';
  const amountOf=(r:any)=>r.entity==='fs_expense_sheet'?money?.items?.find((x:any)=>x.id===r.id)?.net_payable:r.amount;
  return <Section title={pcs?'Your team’s sheets':'Sheets being checked'} sub={pcs?'Open the ones marked “Your turn”.':'Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
-  <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty={pcs?'Nothing is waiting for your review.':'No sheet is being checked right now.'} onRow={(r:any)=>pcs?Sum(r):open(r.entity,r.id)}
+  <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty={pcs?'Nothing is waiting for your review.':'No sheet is being checked right now.'} onRow={(r:any)=>pcs&&r.entity==='wage_comparison'?Sum(r):open(r.entity,r.id)}
    cols={[{key:'title',label:'Sheet',render:(r:any)=><><b>{r.title}</b><small className="muted"> {period(r)}</small></>},
     {key:'stage',label:'Now at',render:(r:any)=><>{STAGE[r.stage]||r.stage}{r.mine&&<> <span className="pill amber">Your turn</span></>}</>},
     ...(pcs?[]:[{key:'amount',label:'Amount',num:true,render:(r:any)=>inr(amountOf(r))}]),
@@ -185,16 +168,20 @@ export function ReviewDesk({user,open}:any){
  </Section>;
 }
 
+const stateOf=(s:any)=>s.in_review?'Submitted':s.status==='Approved'?(s.payments?'Paid':'Approved'):s.status==='Draft'?'Draft':s.status==='Paid'?'Paid':'Rejected';
 /** A read-only summary of a sheet with its checking panel, for coordinators (who cannot open the full sheet). */
 export function SheetSummary({entity,id,user,close}:any){
  const [d,err,load]=useLoad<any>(`review/${entity}/${id}/summary`,[id]);
+ const rv=useReview(entity,id,d?.sheet?.version);
  return <Modal wide title={d?d.sheet.title:'Sheet'} sub={d?`${period(d.sheet)}${d.sheet.ulb?' · '+d.sheet.ulb:''}`:''} onClose={close}>
   <div className="pad">{err?<ErrorText e={err}/>:!d?'Loading…':<>
-   <ReviewPanel entity={entity} id={id} user={user} changed={load}/>
+   <Steps rv={rv} state={stateOf(d.sheet)}/>
    {d.kind==='Wages'?<DataTable search={false} rows={d.items} cols={[{key:'row',label:'Worker / team'},{key:'name',label:'Paid to'},{key:'work',label:'Work'},{key:'rate',label:'Rate',money:true},{key:'amount',label:'Amount',money:true},{key:'remarks',label:'Remarks'}]}/>
     :<DataTable search={false} rows={d.items} cols={[{key:'date',label:'Date',date:true},{key:'description',label:'Description'},{key:'heads',label:'Heads'},{key:'amount',label:'Amount',money:true},{key:'cut',label:'Cut',money:true},{key:'narration',label:'Narration',render:(r:any)=><>{r.narration||'—'}{r.faulty&&<small className="fs-red"> Faulty bill: {r.faulty}</small>}</>}]}/>}
    <div className="fs-sum mt"><div><span>Total</span><b>{inr(d.total)}</b></div>{d.kind==='Expenses'&&<><div><span>Deductions</span><b>{inr(d.deductions)}</b></div><div><span>Advance / QR / old balance</span><b>{inr(String(Number(d.advance)+Number(d.company_qr)+Number(d.old_balance)))}</b></div>{Number(d.held)>0&&<div><span>Held</span><b>{inr(d.held)}</b></div>}{Number(d.released)>0&&<div><span>Held amount released</span><b>+ {inr(d.released)}</b></div>}<div className="fs-pay"><span>{Number(d.net_payable)<0?'Supervisor owes (minus)':'Payable'}</span><b><Signed v={d.net_payable}/></b></div></>}</div>
    {d.final_remark&&<Note>Narration: {d.final_remark}</Note>}
+   <ReviewPanel rv={rv} user={user} changed={load}/>
+   <ActionBar rv={rv} user={user} state={stateOf(d.sheet)} changed={load}/>
   </>}</div>
  </Modal>;
 }
@@ -227,7 +214,7 @@ export function ReviewTimeline(){
 export function Holidays({user,people}:any){
  const [d,err,load]=useLoad<any>('review/holidays');
  const [f,F]=useState({day:'',to:'',name:'',person:''}),[e,E]=useState('');
- const fin=['Accounts','Signatory'].includes(user?.role);
+ const fin=FIN.includes(user?.role);
  const add=async()=>{E('');try{await api('review/holidays',{...f,person:f.person?Number(f.person):null});F({day:'',to:'',name:'',person:''});load()}catch(x:any){E(x.message)}};
  return <Section title="Holidays and leave" sub="These days are not counted when a check is late. Sundays are never counted.">
   {fin&&<div className="fields six"><L label="From"><input type="date" value={f.day} onChange={x=>F({...f,day:x.target.value})}/></L><L label="To (optional)"><input type="date" value={f.to} onChange={x=>F({...f,to:x.target.value})}/></L>
@@ -245,7 +232,7 @@ export function EntryBooks({user}:any){
  const [ulb,U]=useState(''),[status,St]=useState('');
  const [d,err,load]=useLoad<any>('wage-registers/books?'+new URLSearchParams({ulb,status}),[ulb,status]);
  const [f,F]=useState<any>(null),[rec,Rec]=useState<any>(null),[e,E]=useState('');
- const fin=['Accounts','Signatory'].includes(user?.role);
+ const fin=FIN.includes(user?.role);
  const run=async(path:string,body:any)=>{E('');try{await api(path,body);F(null);Rec(null);load()}catch(x:any){E(x.message)}};
  const today=new Date().toISOString().slice(0,10);
  return <Section title="Entry books" sub="Which books are with field staff, and which came back."
@@ -274,7 +261,7 @@ export function EntryBooks({user}:any){
 export function BackdatedPlates({user}:any){
  const [status,St]=useState('');
  const [d,err,load]=useLoad<any>('wage-registers/backdated?'+new URLSearchParams({status}),[status]);
- const fin=['Accounts','Signatory'].includes(user?.role),sign=user?.role==='Signatory';
+ const fin=FIN.includes(user?.role),sign=user?.role==='Signatory';
  const [saved,,reloadSaved]=useLoad<any>(fin?'bank-details':null,[fin]);
  const [f,F]=useState<any>(null),[e,E]=useState(''),[msg,M]=useState(''),[adding,A]=useState<any>(null),[paying,P]=useState<any>(null);
  const [paidFrom,PF]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');

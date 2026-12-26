@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from database import connect, transaction
+from database import FINANCE, connect, transaction
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -630,7 +630,7 @@ def build_router(user):
 
     @r.get("/supervisor-expenses/{sheet_id}")
     def fs_detail(sheet_id: int, u=Depends(user)):
-        if u["role"] in ("Accounts", "Signatory"):
+        if u["role"] in FINANCE:
             # Opening a draft sheet takes off any advance given within its dates that is not on a sheet yet,
             # so advances never wait for a button (only writes when there is one to take off).
             with transaction() as db:
@@ -750,6 +750,11 @@ def build_router(user):
     def wage_pay(p: dict, u=Depends(user)):
         with transaction() as db:
             return wp.mark_paid(db, u, p)
+
+    @r.post("/wage-comparisons/payees/{pid}/hold")
+    def wage_payee_hold(pid: int, p: dict, u=Depends(user)):
+        with transaction() as db:
+            return wp.hold(db, u, pid, p)
 
     @r.post("/wage-payments/{wid}/reverse")
     def wage_pay_reverse(wid: int, p: dict, u=Depends(user)):
