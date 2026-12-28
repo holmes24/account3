@@ -174,7 +174,9 @@
 /* Paper sheet beside its lines */
 .photosheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;padding:14px 18px}.ps-scroll{overflow:auto;height:66vh;margin-top:8px;border:1px solid #d8e2ea;border-radius:8px;background:#eef2f6}.ps-scroll img{display:block;transform-origin:center}
 .ps-lines input,.ps-lines select{padding:6px 7px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:.82rem;background:#fff}.ps-lines input[type=date]{width:128px}.ps-lines input:not([type=date]){width:84px}.ps-lines select{max-width:150px}.ps-lines .ps-empty{border-color:#e0a526;background:#fff8e6}
-@media(max-width:1000px){.photosheet{grid-template-columns:1fr}.ps-scroll{height:42vh}}
+.dialog>header{z-index:6}.ps-side{min-width:0}.ps-compare{grid-template-columns:minmax(0,.62fr) minmax(0,1fr);align-items:start}.ps-compare .ps-photo{position:sticky;top:92px}.ps-compare .ps-scroll{height:auto;max-height:calc(100vh - 260px)}.ps-compare .fs-sheet td:nth-child(2){min-width:0}.ps-compare .fs-sheet td,.ps-compare .fs-sheet th{padding-left:8px;padding-right:8px}.ps-compare .fs-sheet select{max-width:130px}
+.dialog.wide:has(>.ps-compare){width:min(1560px,97vw);max-width:none}
+@media(max-width:1000px){.photosheet,.ps-compare{grid-template-columns:1fr}.ps-compare .ps-photo{position:static}.ps-scroll{height:42vh}}
 .checkbox-list ul{margin:6px 0;padding-left:20px}.checkbox-list li{margin:3px 0}
 
 /* WhatsApp page */
@@ -182,4 +184,5 @@
 .wa-big{display:block;max-width:100%;max-height:46vh;margin:0 auto 14px;border-radius:8px}
 .wa-line{align-items:center;padding:8px 0;border-bottom:1px solid #e8eeee}
 .wa-steps{padding-left:20px;margin:0}.wa-steps li{margin-bottom:16px}.wa-steps code{overflow-wrap:anywhere}
+.wa-ways{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.wa-ways .pill{margin-left:8px}.wa-copy{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:8px 0}.wa-copy dt{color:#51626b}.wa-copy dd{margin:0}.wa-copy code{user-select:all}
 .wa-reply summary{cursor:pointer;font-size:12px;color:#51626b}

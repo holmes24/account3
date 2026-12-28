@@ -648,6 +648,7 @@ def _status_line(c):
 
 
 def xlsx(db, u, cid):
+    """How the counts were compared, line by line."""
     from io import BytesIO
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -695,6 +696,16 @@ def xlsx(db, u, cid):
     out = BytesIO()
     book.save(out)
     return out.getvalue(), c
+
+
+def report(db, u, cid, paid_from=""):
+    """The wage sheet in the office's own one-sheet format. Bank columns only for those who may see bank details."""
+    import wage_format
+    from database import PAYERS
+    from bank_details import _sheet_rows
+    c, items = _sheet_rows(db, u, cid, everyone=True)
+    return wage_format.report(items, c["period_from"], c["period_to"], clean(paid_from, 60), bank=u["role"] in PAYERS,
+                              note="" if c["status"] == "Approved" else "NOT APPROVED", fe=c["wage_type"] == "FE wages")
 
 
 def pdf(db, u, cid):

@@ -374,9 +374,9 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
 def _read_bank_sheet(raw):
     from io import BytesIO
     from openpyxl import load_workbook
-    ws = load_workbook(BytesIO(raw), data_only=True, read_only=True).active
+    book = load_workbook(BytesIO(raw), data_only=True, read_only=True)
     head, out = None, []
-    for row in ws.iter_rows(values_only=True):
+    for row in (r for ws in book.worksheets for r in ws.iter_rows(values_only=True)):
         cells = ["" if v is None else v for v in row]
         if head is None:
             names = [str(c).strip().upper() for c in cells]

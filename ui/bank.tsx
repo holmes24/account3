@@ -23,22 +23,38 @@ function usePayOptions(defaultRemark:string){
 
 /** One bank payment sheet for every approved wage sheet in a period: the weekly sheet finance pays from. */
 function PeriodSheet({step}:any){
- const [from,F]=useState(()=>wageWeek()[0]),[to,T]=useState(()=>wageWeek()[1]),[type,Ty]=useState(''),[which,W]=useState('unpaid');
+ const [from,F]=useState(()=>wageWeek()[0]),[to,T]=useState(()=>wageWeek()[1]),[which,W]=useState('unpaid'),[touched,Touch]=useState(false);
  const opts=usePayOptions('');
  const [sheets]=useLoad<any[]>('wage-comparisons?status=',[]),[paid]=useLoad<any>('wage-payments/status',[]);
+ const approved=(sheets||[]).filter((c:any)=>c.status==='Approved'),isPaid=(c:any)=>['Paid','Via claims'].includes(paid?.[c.id]?.state);
+ const inside=approved.filter((c:any)=>c.period_from>=from&&c.period_to<=to);
+ const count=(xs:any[],name:string)=>(xs.length?xs.length:'no')+` ${name} sheet${xs.length===1?'':'s'}`+(xs.length&&xs.every(isPaid)?' (already paid)':'');
+ // Open on dates that have something to download: the latest wages still to pay, or else the latest ones paid.
+ useEffect(()=>{
+  if(touched||!sheets||!paid||!approved.length||inside.some((c:any)=>!isPaid(c)))return;
+  const due=approved.filter((c:any)=>!isPaid(c)),from_=due.length?due:approved;
+  const last=[...from_].sort((a:any,b:any)=>a.period_to<b.period_to?1:-1)[0],same=from_.filter((c:any)=>c.period_to>=last.period_from);
+  Touch(true);F(same.map((c:any)=>c.period_from).sort()[0]);T(last.period_to);if(!due.length)W('all');
+ },[sheets,paid]);
  const ready=from&&to&&from<=to;
- const href=`/api/bank-sheets?start=${from}&end=${to}&wage_type=${encodeURIComponent(type)}&rows=${which}&${opts.query}`;
+ const dates=`start=${from}&end=${to}&rows=${which}&${opts.query}`;
  const [err,E]=useState('');
- return <Section step={step} title="Weekly bank payment sheet" sub="One Excel with every approved wage sheet. Pay from it." how={<>It covers all ULBs whose work dates are inside the dates you choose. Approved back-dated plates are added at the end. Workers without a bank account show in red: add it under Bank details. After paying, type the payment date in the yellow column.</>}>
+ const get=async(path:string)=>{E('');const r=await fetch('/api/'+path);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=/filename="(.+?)"/.exec(r.headers.get('content-disposition')||'')?.[1]||'Wages.xlsx';a.click();URL.revokeObjectURL(a.href)};
+ return <Section step={step} title="Weekly wage reports" sub="Every approved wage sheet in your office format, one sheet in each Excel. Pay from it." how={<>It covers all ULBs whose work dates are inside the dates you choose. Approved back-dated plates are added at the end. Workers without a bank account show in red: add it under Bank details. After paying, type the payment date in the yellow column of the sheet for marking paid, then upload that sheet in step 2.</>}>
   <div className="fields six">
-   <L label="From"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
-   <L label="To"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
-   <L label="Wage type"><select value={type} onChange={e=>Ty(e.target.value)}><option value="">All wage types</option><option>Regular wages</option><option>FE wages</option></select></L>
-   <L label="Which workers"><select value={which} onChange={e=>W(e.target.value)}><option value="unpaid">Only those not paid yet</option><option value="all">Everyone, showing who is paid</option></select></L>
+   <L label="From"><input type="date" value={from} onChange={e=>{Touch(true);E('');F(e.target.value)}}/></L>
+   <L label="To"><input type="date" value={to} onChange={e=>{Touch(true);E('');T(e.target.value)}}/></L>
+   <L label="Which workers"><select value={which} onChange={e=>{Touch(true);E('');W(e.target.value)}}><option value="unpaid">Only those not paid yet</option><option value="all">Everyone, showing who is paid</option></select></L>
    {opts.fields}
   </div>
-  <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{if(!ready){e.preventDefault();E('Choose the from and to dates.');return}e.preventDefault();E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
-  {ready&&<InDates from={from} to={to} rows={(sheets||[]).filter((c:any)=>c.status==='Approved'&&(!type||c.wage_type===type)&&!['Paid','Via claims'].includes(paid?.[c.id]?.state)).map((c:any)=>({from:c.period_from,to:c.period_to,amount:sum([String(paid?.[c.id]?.direct_amount??c.total??0),'-'+String(paid?.[c.id]?.paid_amount||0)])}))} loaded={!!sheets&&!!paid} show={(a:string,b:string)=>{F(a);T(b)}}/>}
+  {ready&&sheets&&paid&&<p className="muted small">Approved in these dates: {count(inside.filter((c:any)=>c.wage_type!=='FE wages'),'regular wage')}, {count(inside.filter((c:any)=>c.wage_type==='FE wages'),'FE wage')}.</p>}
+  <div className="row gap wrap">
+   <button className="primary" disabled={!ready} onClick={()=>get(`wage-reports/regular?${dates}`)}><Download size={14}/>Regular wages report</button>
+   <button className="primary" disabled={!ready} onClick={()=>get(`wage-reports/fe?${dates}`)}><Download size={14}/>FE wages report</button>
+   <button className="soft" disabled={!ready} onClick={()=>get(`bank-sheets?${dates}`)}><Download size={14}/>Sheet for marking paid</button>
+  </div>
+  {ready&&<InDates from={from} to={to} rows={approved.filter((c:any)=>!isPaid(c)).map((c:any)=>({from:c.period_from,to:c.period_to,amount:sum([String(paid?.[c.id]?.direct_amount??c.total??0),'-'+String(paid?.[c.id]?.paid_amount||0)])}))} loaded={!!sheets&&!!paid} show={(a:string,b:string)=>{Touch(true);E('');F(a);T(b)}}/>}
   <ErrorText e={err}/>
  </Section>
 }
@@ -176,7 +192,7 @@ export function PayeeBank({c,changed,user}:any){
   actions={<>{canPay&&c.status==='Approved'&&direct.length>0&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
   <ErrorText e={err}/>
   {canPay&&<div className="fields six">
-   <L label="PC name for this sheet"><input value={pc} onChange={e=>PC(e.target.value)} placeholder="e.g. Vaibhav Sir"/></L>
+   <L label="PC name for this sheet"><input value={pc} onChange={e=>PC(e.target.value)} placeholder="e.g. Rohan Kale"/></L>
    <div className="field"><span>&nbsp;</span><Busy cls="soft" label="Save PC name" disabled={pc===(c.pc_name||'')} run={async()=>{await api('wage-comparisons/'+c.id+'/pc-name',{pc_name:pc});PM('PC name saved.');changed&&changed()}}/></div>
    {c.status==='Approved'&&opts.fields}
   </div>}{pcMsg&&<Note>{pcMsg}</Note>}

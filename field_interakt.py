@@ -23,7 +23,6 @@ import supervisor_bills as bills
 import supervisor_expenses as expenses
 import qr_inbox
 from database import DATA, audit, connect, insert, now, require, rows, transaction
-from field_whatsapp import identity
 
 router = APIRouter()
 SECRET_FILE = DATA / "secrets" / "interakt_webhook"
@@ -43,12 +42,15 @@ CREATE TABLE IF NOT EXISTS fs_interakt_hint(phone TEXT PRIMARY KEY, words TEXT N
 CREATE TABLE IF NOT EXISTS fs_interakt_pass(
  id INTEGER PRIMARY KEY CHECK(id=1), url TEXT NOT NULL, passed INTEGER NOT NULL DEFAULT 0, last TEXT DEFAULT '', failed INTEGER NOT NULL DEFAULT 0, problem TEXT DEFAULT '');
 """
-COLUMNS = dict(source="'WhatsApp'", kind="''", ref="0", digest="''", name="''", reply="''", replied="''")
+COLUMNS = dict(source="'WhatsApp'", kind="''", ref="0", digest="''", name="''", reply="''", replied="''", via="''", message="''")
+# How WhatsApp names a person whose number it keeps hidden, such as IN.13491208655302741918.
+HIDDEN = re.compile(r"[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}")
 
 
 def migrate(db):
     from field_attendance import SCHEMA as ATTENDANCE
-    db.executescript(SCHEMA + ATTENDANCE)
+    from field_whatsapp import SCHEMA as META
+    db.executescript(SCHEMA + ATTENDANCE + META)
     if "seen" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_attendance_read)")}:
         db.execute("ALTER TABLE fs_attendance_read ADD COLUMN seen TEXT NOT NULL DEFAULT ''")
     have = {r["name"] for r in db.execute("PRAGMA table_info(fs_interakt_job)")}
@@ -172,6 +174,13 @@ def send_reply(phone, words):
         return "Not sent"
 
 
+def identity(db, sid):
+    link = db.execute("SELECT token FROM fs_link WHERE supervisor=? AND off=0", (sid,)).fetchone()
+    if not link:
+        raise PermissionError()
+    return fl.visitor(db, link[0])
+
+
 def phone_number(value):
     digits = re.sub(r"[\s()+-]", "", str(value or ""))
     if len(digits) == 10:
@@ -189,7 +198,16 @@ def bind(db, user, sid, phone):
             identity(db, sid)
         except PermissionError:
             raise ValueError("This supervisor is turned off. Turn them on under Supervisor links first.")
-        number = phone_number(phone)
+        if HIDDEN.fullmatch(str(phone)) and db.execute("SELECT 1 FROM fs_interakt_unknown WHERE phone=?", (phone,)).fetchone():
+            number = phone
+            known = db.execute("SELECT phone FROM fs_interakt_sender WHERE supervisor=?", (sid,)).fetchone()
+            if known:  # Same person, number hidden now: keep the number and remember both.
+                db.execute("INSERT INTO fs_meta_user VALUES(?,?) ON CONFLICT(user) DO UPDATE SET phone=excluded.phone", (phone, known["phone"]))
+                db.execute("DELETE FROM fs_interakt_unknown WHERE phone=?", (phone,))
+                audit(db, user["id"], "Linked WhatsApp number", "fs_supervisor", sid, "")
+                return {"ok": True}
+        else:
+            number = phone_number(phone)
         require(not db.execute("SELECT 1 FROM fs_interakt_sender WHERE phone=? AND supervisor!=?", (number, sid)).fetchone(),
                 "This WhatsApp number already belongs to another supervisor.")
         db.execute("INSERT INTO fs_interakt_sender VALUES(?,?) ON CONFLICT(supervisor) DO UPDATE SET phone=excluded.phone", (number, sid))
@@ -214,33 +232,42 @@ def queue(payload, shared=False):
     msg = data["message"]
     media = bool(msg.get("media_url")) and str(msg.get("message_content_type")).lower() in ("image", "document")
     number = phone_number(data["customer"]["channel_phone_number"])
-    key = hashlib.sha256(msg["id"].encode()).hexdigest()
     stamp = datetime.fromisoformat((msg.get("received_at_utc") or payload["timestamp"]).replace("Z", "+00:00"))
+    words = msg.get("message")
+    if media:
+        words = msg.get("caption") or (msg.get("meta_data") or {}).get("caption") or words
+    return accept(lambda db: number, (data["customer"].get("traits") or {}).get("name"), msg["id"], stamp, words, msg["media_url"] if media else "", shared)
+
+
+def accept(person, name, event, stamp, words, media, shared=False, via=""):
+    """One message, whoever delivered it. `person` gives the sender's number, `media` is where the photo can be fetched."""
+    key = hashlib.sha256(event.encode()).hexdigest()
     when = (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).astimezone(fl.IST).date()
-    caption = fl._text(msg.get("caption") or (msg.get("meta_data") or {}).get("caption") or msg.get("message"), 300)
+    caption = fl._text(words, 300)
     with connect() as db:
         db.execute("PRAGMA busy_timeout=900")
         db.execute("BEGIN IMMEDIATE")
+        number = person(db)
         sid = sender(db, number)
         if not sid and shared:
             return False
         if not sid:
             # Kept so Accounts can see who wrote and link the number. The photo itself is not opened.
-            who = fl._text((data["customer"].get("traits") or {}).get("name"), 80)
+            who = fl._text(name, 80)
             if db.execute("SELECT 1 FROM fs_interakt_unknown WHERE phone=?", (number,)).fetchone():
                 db.execute("UPDATE fs_interakt_unknown SET last=?,messages=messages+1,name=coalesce(nullif(?,''),name) WHERE phone=?", (now(), who, number))
             elif db.execute("SELECT count(*) FROM fs_interakt_unknown").fetchone()[0] < 200:
                 db.execute("INSERT INTO fs_interakt_unknown(phone,name,first,last) VALUES(?,?,?,?)", (number, who, now(), now()))
         elif not media:
-            if tag_of(msg.get("message")):  # "Wages" written first, the photos sent after it.
+            if tag_of(words):  # "Wages" written first, the photos sent after it.
                 db.execute("INSERT INTO fs_interakt_hint VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET words=excluded.words,at=excluded.at",
-                           (number, fl._text(msg.get("message"), 300), time.time()))
+                           (number, caption, time.time()))
         else:
             if not tag_of(caption):
                 hint = db.execute("SELECT words FROM fs_interakt_hint WHERE phone=? AND at>?", (number, time.time() - 600)).fetchone()
                 caption = hint["words"] if hint else caption
-            db.execute("""INSERT OR IGNORE INTO fs_interakt_job(event,supervisor,phone,received,work_day,caption,url)
-                VALUES(?,?,?,?,?,?,?)""", (key, sid, number, now(), when.isoformat(), caption, msg["media_url"]))
+            db.execute("""INSERT OR IGNORE INTO fs_interakt_job(event,supervisor,phone,received,work_day,caption,url,via,message)
+                VALUES(?,?,?,?,?,?,?,?,?)""", (key, sid, number, now(), when.isoformat(), caption, media, via, event if via else ""))
     return True
 
 
@@ -274,7 +301,7 @@ async def incoming(request: Request):
     return {"ok": True}
 
 
-def fetch(url):
+def fetch(url, extra=None):
     """Only signed event URLs, public HTTPS, pin the resolved address and verify TLS for the original host."""
     parts = urlsplit(url)
     host = parts.hostname
@@ -284,7 +311,7 @@ def fetch(url):
     require(ipaddress.ip_address(address).is_global, "Invalid media host.")
     target = httpx.URL(url).copy_with(host=address)
     buf = bytearray()
-    with httpx.Client(trust_env=False) as client, client.stream("GET", target, headers={"Host": host}, extensions={"sni_hostname": host},
+    with httpx.Client(trust_env=False) as client, client.stream("GET", target, headers={**(extra or {}), "Host": host}, extensions={"sni_hostname": host},
                       timeout=15, follow_redirects=False) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes(65536):
@@ -511,7 +538,8 @@ def inbox(db, u):
         LEFT JOIN fs_interakt_sender m ON m.supervisor=s.id LEFT JOIN fs_link l ON l.supervisor=s.id WHERE s.archived IS NULL ORDER BY s.name COLLATE NOCASE""")
     last = db.execute("SELECT max(received) FROM fs_interakt_job WHERE source='WhatsApp'").fetchone()[0]
     from field_attendance import state
-    return dict(attendance=state(db), jobs=jobs, people=people, unknown=rows(db, "SELECT phone,name,last,messages FROM fs_interakt_unknown ORDER BY last DESC"),
+    import field_whatsapp
+    return dict(attendance=state(db), meta=field_whatsapp.state(db, u), jobs=jobs, people=people, unknown=rows(db, "SELECT phone,name,last,messages FROM fs_interakt_unknown ORDER BY last DESC"),
                 passing=next(iter(rows(db, "SELECT url,passed,last,failed,problem FROM fs_interakt_pass")), None) if u["role"] == "Signatory" else None,
                 connected=bool(secret()), replies=bool(reply_key()), last=last, address=fl.address(db), can_set=u["role"] == "Signatory", today=fl.today().isoformat())
 
@@ -569,9 +597,12 @@ def process_one():
             return False
         job = dict(row)
         db.execute("UPDATE fs_interakt_job SET state='Reading',due=?,attempts=attempts+1 WHERE id=?", (time.time()+600, job["id"]))
-    stored, ref = {}, {}
+    import field_whatsapp
+    stored, ref, meta = {}, {}, job["via"] == "meta"
+    # Meta keeps a photo for 7 days, so an ended token or a long power cut must not lose it: about 175 tries, an hour apart at most.
+    tries, pause = (175, min(3600, 10 * 2 ** min(job["attempts"], 9))) if meta else (3, 10 * (job["attempts"] + 1))
     try:
-        raw = fetch(job["url"])
+        raw = field_whatsapp.download(job["url"][5:]) if meta else fetch(job["url"])
         stored = keep(raw)
         file = prepare(raw, job["caption"])
         ref["kind"] = file["kind"]
@@ -585,20 +616,22 @@ def process_one():
             db.execute("UPDATE fs_interakt_job SET url='',caption='' WHERE id=?", (job["id"],))
             finish(db, job["id"], "Received", result, ref, stored)
     except Exception as exc:
-        retry = isinstance(exc, (httpx.HTTPError, OSError, sqlite3.OperationalError)) and job["attempts"] < 3
-        detail = str(exc)[:200] if isinstance(exc, ValueError) else "Check the attachment and sender. Import from WhatsApp manually."
+        retry = isinstance(exc, (httpx.HTTPError, OSError, sqlite3.OperationalError)) and job["attempts"] < tries
+        detail = str(exc)[:200] if isinstance(exc, ValueError) else f"The photo could not be opened yet. Trying again by itself. {exc if isinstance(exc, field_whatsapp.MetaError) else ''}".strip() if retry and meta else \
+            "Meta no longer keeps this photo. Ask the supervisor to send it again." if meta and not stored else "Check the attachment and sender. Import from WhatsApp manually."
         with transaction() as db:
             db.execute("""UPDATE fs_interakt_job SET state=?,due=?,result=?,url=CASE WHEN ? THEN url ELSE '' END,
                        caption=CASE WHEN ? THEN caption ELSE '' END WHERE id=? AND attempts=? AND state='Reading'""",
-                       ("Waiting" if retry else "Check", time.time()+10*(job["attempts"]+1), detail, retry, retry, job["id"], job["attempts"]+1))
+                       ("Waiting" if retry else "Check", time.time()+pause, detail, retry, retry, job["id"], job["attempts"]+1))
             if not retry:
                 finish(db, job["id"], "Check", detail, dict(kind=ref.get("kind", "")), stored)
         if retry:
             return True
     with connect() as db:
-        words = db.execute("SELECT reply,phone FROM fs_interakt_job WHERE id=? AND replied=''", (job["id"],)).fetchone()
+        words = db.execute("SELECT reply,phone,via,message FROM fs_interakt_job WHERE id=? AND replied=''", (job["id"],)).fetchone()
     if words and words["reply"]:
-        outcome = send_reply(words["phone"], words["reply"])  # Outside the database, so a slow network holds nothing up.
+        outcome = field_whatsapp.send_reply(words["phone"], words["reply"], words["message"]) if words["via"] == "meta" \
+            else send_reply(words["phone"], words["reply"])  # Outside the database, so a slow network holds nothing up.
         if outcome:
             with transaction() as db:
                 db.execute("UPDATE fs_interakt_job SET replied=? WHERE id=?", (outcome, job["id"]))

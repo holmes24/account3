@@ -234,7 +234,11 @@ def office_photo(db, u, sup, start, end, name, raw):
     se.writer(u)
     p = dict(kind="expense", period_start=start, period_end=end)
     start, end = _dates("expense", p, db, sup)
-    _sheet_open(db, sup, start, end)
+    try:
+        _sheet_open(db, sup, start, end)
+    except ValueError as e:
+        raise ValueError(f"{sup['name']}'s sheet for {_span(start, end)} is already sent for approval, so nothing can be compared with it. "
+                         "Check the dates you chose. They must be the dates written on the sheet.") from e
     old = db.execute("SELECT id,status FROM fs_bill WHERE supervisor=? AND digest=? ORDER BY id DESC LIMIT 1", (sup["id"], hashlib.sha256(raw).hexdigest())).fetchone()
     require(not old or old["status"] != "Added", "This photo is already on an expense sheet as a bill.")
     send_paper(db, u, sup, p, name, raw, again=old["id"] if old else 0)

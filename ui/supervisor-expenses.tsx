@@ -797,15 +797,16 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
 
 /** Upload the supervisor's own Excel sheet. It is kept as received and compared with what is recorded. */
 function UploadForm({opts,preset,close,saved}:any){
- const [start0,end0]=monthRange();
  const [who,Who]=useState<any>(()=>presetWho(opts,preset));
- const [p,P]=useState({period_start:preset?.period_start||start0,period_end:preset?.period_end||end0});
+ // No dates are filled in: the current cycle is easily left as it is for an older sheet.
+ const [p,P]=useState({period_start:preset?.period_start||'',period_end:preset?.period_end||''});
  const [file,F]=useState<File|null>(null),[err,E]=useState(''),[busy,B]=useState(false);
  const go=async()=>{E('');if(!who.name.trim()||!file){E("Type the field supervisor's name and choose the file.");return}
+  if(!p.period_start||!p.period_end){E('Choose the first and the last date written on the sheet.');return}
   B(true);let sup='';try{sup=String((await resolveWho(who)).supervisor)}catch(x:any){E(x.message);B(false);return}
   const fd=new FormData();fd.append('supervisor',sup);fd.append('period_start',p.period_start);fd.append('period_end',p.period_end);fd.append('file',file);
   B(true);try{const r=await api('supervisor-expenses/uploads',fd);saved(r.id,r.photo&&{id:r.photo,sup_name:who.name,guess:{period_start:p.period_start,period_end:p.period_end}})}catch(x:any){E(x.message)}finally{B(false)}};
- return <Modal title="Upload supervisor's expense sheet" sub="Choose the dates in the file. It is then compared with our record." onClose={close} wide>
+ return <Modal title="Upload supervisor's expense sheet" sub="Choose the dates written on the sheet. It is then compared with our record." onClose={close} wide>
   <div className="pad">
    <WhoFields opts={opts} who={who} set={Who} withContact={false}/>
    <div className="fields six">
@@ -834,9 +835,9 @@ function CompareView({id,close,changed,canWrite,openSheet,fixPhoto}:any){
  const [kind,K]=useState(''),[e2,E2]=useState(''),[reason,R]=useState(''),[draft,Dr]=useState<any>({});
  const decide=async(decisions:any)=>{E2('');try{X(await api(`supervisor-expenses/uploads/${id}/decide`,{decisions}))}catch(e:any){E2(e.message)}};
  if(!data)return <Modal title="Compare supervisor sheet" onClose={close} wide><div className="pad">{err?<ErrorText e={err}/>:'Loading…'}</div></Modal>;
- const open=data.status==='Open'&&canWrite;
+ const open=data.status==='Open'&&canWrite,paper=data.sheet_photo;
  const rowsShown=data.rows.filter((r:any)=>!kind||r.kind===kind||(kind==='Undecided'&&!r.decision));
- const used=data.categories.filter((c:string)=>STD_CATS.includes(c)||Number(data.recorded_totals[c])||Number(data.uploaded_totals[c])||Number(data.final_totals[c]));
+ const used=data.categories.filter((c:string)=>(!paper&&STD_CATS.includes(c))||Number(data.recorded_totals[c])||Number(data.uploaded_totals[c])||Number(data.final_totals[c]));
  const pending=(k:string)=>data.rows.filter((r:any)=>r.kind===k&&!r.decision);
  // An amount the reader was not sure of is never accepted in bulk. A person compares it with the photo first.
  const clear=(k:string)=>pending(k).filter((r:any)=>!r.uploaded?.unsure);
@@ -844,21 +845,21 @@ function CompareView({id,close,changed,canWrite,openSheet,fixPhoto}:any){
  const bulk=(k:string,choice:string)=>decide(Object.fromEntries((choice==='recorded'?pending(k):clear(k)).map((r:any)=>[r.id,{choice}])));
  const diff=(r:any)=>r.recorded&&r.uploaded?sum([r.uploaded.amount,'-'+r.recorded.amount]):'';
  return <Modal title={`${data.supervisor_name} · ${ddmmyyyy(data.period_start)} to ${ddmmyyyy(data.period_end)}`} sub={`${data.from_link?`Supervisor's sheet received ${stamp(data.received)}`:`Supervisor's file ${data.file_name}, uploaded ${stamp(data.received)} by ${data.uploader_name||'—'}`} · ${data.status==='Settled'?'Final sheet saved':data.status==='Replaced'?'Replaced by a later upload':data.status==='Returned'?'Sent back to supervisor':'Waiting for your decisions'}`} onClose={close} wide>
-  <div className="pad">
+  <div className={paper?'photosheet ps-compare':'pad'}>{paper&&<PaperPhoto bill={paper}/>}<div className="ps-side">
    {data.stale&&<Note kind="warn">The recorded expenses changed after this sheet was uploaded. Compare again before settling (this clears the decisions). {open&&<Busy cls="textbtn" label="Compare again" run={async()=>{X(await api(`supervisor-expenses/uploads/${id}/recompare`,{}));assign([])}}/>}</Note>}
    <div className="comparisonHead"><div><h3>Comparison progress</h3><p role="status">{data.rows.length-data.undecided} of {data.rows.length} rows decided · {inr(data.final_total)} {data.undecided?'in decided rows':'final sheet total'}</p></div>
-    {data.sheet_photo?<div className="row gap"><a className="soft" href={`/api/supervisor-expenses/bills/${data.sheet_photo}/file`} target="_blank" rel="noopener">Open sheet photo</a>{open&&fixPhoto&&<button className="soft" onClick={()=>fixPhoto({id:data.sheet_photo,sup_name:data.supervisor_name,guess:{period_start:data.period_start,period_end:data.period_end}})}><Pencil size={14}/>Correct what was read</button>}</div>
+    {paper?open&&fixPhoto&&<button className="soft" onClick={()=>fixPhoto({id:paper,sup_name:data.supervisor_name,guess:{period_start:data.period_start,period_end:data.period_end}})}><Pencil size={14}/>Correct what was read</button>
      :<a className="soft" href={`/api/supervisor-expenses/uploads/${id}/file`}><Download size={14}/>Supervisor’s original file</a>}</div>
    {open&&(data.photo_notes||[]).map((n:string)=><Note key={n} kind="warn">{n}</Note>)}
    {open&&unsure>0&&<Note kind="warn">{unsure} amount{unsure===1?' was':'s were'} not read clearly from the photo. Compare {unsure===1?'it':'them'} with the photo before you decide. If one is wrong, press “Correct what was read”.</Note>}
    <div className="row gap" style={{marginBottom:10}}>
     {[['','All',data.rows.length],...Object.entries(data.counts).filter(([,v]:any)=>v>0).map(([k,v])=>[k,KIND_LABEL[k],v]),['Undecided','Still to decide',data.undecided]].map(([k,l,n]:any)=><button key={l} className={'soft small'+(kind===k?' selected':'')} onClick={()=>K(k)}>{l} <b>{n}</b></button>)}
    </div>
-   <div className="dt-wrap dt-cards fs-sheet"><table className="dt"><thead><tr><th>Date</th><th>Result</th><th>Our records (bills)</th><th className="num">Our amount</th><th>Supervisor's sheet</th><th className="num">Supervisor's amount</th><th className="num">Difference</th><th>Final decision</th></tr></thead>
+   <div className="dt-wrap dt-cards fs-sheet"><table className="dt"><thead><tr><th>Date</th><th>Result</th><th>Our records (bills)</th><th className="num">Our amount</th>{!paper&&<th>Supervisor's sheet</th>}<th className="num">Supervisor's amount</th><th className="num">Difference</th><th>Final decision</th></tr></thead>
     <tbody>{rowsShown.map((r:any)=>{const dec=r.decision||{};const dd=draft[r.id]??dec.amount??'';return <tr key={r.id} className={!r.decision?'fs-undecided':''}>
      <td data-label="Date">{ddmmyyyy(r.date)}<small>{r.category}</small></td><td data-label="Result"><span className={'pill '+KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</span></td>
      <td data-label="Our records">{r.recorded?<>{r.recorded.description||'—'}<small>{r.recorded.source&&('Sheet #'+r.recorded.source+' ('+r.recorded.source_status+') ')}{r.recorded.payment_mode}</small></>:'—'}</td><td data-label="Our amount" className="num">{r.recorded?inr(r.recorded.amount):'—'}</td>
-     <td data-label="Supervisor’s sheet">{r.uploaded?<>{r.uploaded.description||'—'}<small>{[data.from_link?'':'Excel row '+r.uploaded.row,r.uploaded.payment_mode,r.uploaded.details?.km&&r.uploaded.details.km+' km',r.uploaded.details?.bill_pending?'Bill will come later':r.uploaded.note].filter(Boolean).join(' · ')}</small>{(r.uploaded.photos||[]).map((p:number,i:number)=><a key={p} className="linklike small" style={{marginRight:8}} href={`/api/supervisor-expenses/bills/${p}/file`} target="_blank" rel="noopener">See bill{r.uploaded.photos.length>1?' '+(i+1):''}</a>)}</>:'—'}</td><td data-label="Supervisor’s amount" className="num">{r.uploaded?inr(r.uploaded.amount):'—'}{r.uploaded?.unsure&&r.kind!=='Match'&&<small className="warn">Check with the photo</small>}</td>
+     {!paper&&<td data-label="Supervisor’s sheet">{r.uploaded?<>{r.uploaded.description||'—'}<small>{[data.from_link?'':'Excel row '+r.uploaded.row,r.uploaded.payment_mode,r.uploaded.details?.km&&r.uploaded.details.km+' km',r.uploaded.details?.bill_pending?'Bill will come later':r.uploaded.note].filter(Boolean).join(' · ')}</small>{(r.uploaded.photos||[]).map((p:number,i:number)=><a key={p} className="linklike small" style={{marginRight:8}} href={`/api/supervisor-expenses/bills/${p}/file`} target="_blank" rel="noopener">See bill{r.uploaded.photos.length>1?' '+(i+1):''}</a>)}</>:'—'}</td>}<td data-label="Supervisor’s amount" className="num">{r.uploaded?inr(r.uploaded.amount):'—'}{paper&&r.uploaded?.payment_mode&&<small>{r.uploaded.payment_mode}</small>}{r.uploaded?.unsure&&r.kind!=='Match'&&<small className="warn">Check with the photo</small>}</td>
      <td data-label="Difference" className="num">{diff(r)?inr(diff(r)):''}</td>
      <td data-label="Final decision">{r.recorded?.protected?'Accounted for on original sheet':open?<span className="row gap"><select aria-label={'Decision for '+r.category+' on '+ddmmyyyy(r.date)} value={dec.choice||''} onChange={e=>decide({[r.id]:e.target.value?{choice:e.target.value,amount:e.target.value==='custom'?(dd||r.uploaded?.amount):undefined}:null})}>{!r.decision&&<option value="">Choose…</option>}{CHOICES[r.kind].map((c:string)=><option key={c} value={c}>{CHOICE_LABEL[c]}</option>)}</select>
       {dec.choice==='custom'&&<input aria-label="Custom final amount" className="fs-amt" inputMode="decimal" value={dd} onChange={e=>Dr({...draft,[r.id]:e.target.value})} onBlur={()=>draft[r.id]!==undefined&&decide({[r.id]:{choice:'custom',amount:draft[r.id],note:dec.note}})}/>}</span>
@@ -886,7 +887,7 @@ function CompareView({id,close,changed,canWrite,openSheet,fixPhoto}:any){
     {data.status==='Returned'&&<Note kind="warn">Sent back to the supervisor{data.returned_note?': “'+data.returned_note+'”':''}. Their corrected sheet will come as a new one.</Note>}
     {data.status==='Replaced'&&<Note kind="warn">A later upload of this sheet replaced this one, so nothing needs deciding here. It is kept for reference.</Note>}
    </div>
-  </div>
+  </div></div>
  </Modal>;
 }
 
@@ -1173,10 +1174,16 @@ function DraftBill({sheet,opts,picker,active,clear,done}:any){
 }
 
 /** A photo of a paper sheet beside the lines read from it and our own record. Nothing is used until a person has checked it. */
+/** The photo of a paper sheet, kept in view beside the lines read from it. */
+function PaperPhoto({bill}:any){
+ const [zoom,Z]=useState(100),[turn,T]=useState(0);
+ const src=`/api/supervisor-expenses/bills/${bill}/file`;
+ return <div className="ps-photo"><div className="row gap"><button className="soft small" onClick={()=>Z(Math.max(100,zoom-50))}>Smaller</button><button className="soft small" onClick={()=>Z(Math.min(400,zoom+50))}>Larger</button><button className="soft small" onClick={()=>T((turn+90)%360)}>Turn</button><a className="soft small" href={src} target="_blank" rel="noopener">Open photo</a></div>
+  <div className="ps-scroll"><img src={src} alt="Hand-filled expense sheet" style={{width:zoom+'%',transform:`rotate(${turn}deg)`}}/></div></div>;
+}
 function PhotoSheet({b,opts,changed,close}:any){
- const [d,D]=useState<any>(null),[err,E]=useState(''),[zoom,Z]=useState(100),[turn,T]=useState(0);
+ const [d,D]=useState<any>(null),[err,E]=useState('');
  const [entries,set]=useState<any[]>([]);
- const src=`/api/supervisor-expenses/bills/${b.id}/file`;
  const read=async(again=false)=>{E('');D(null);try{const x=await api(`supervisor-submissions/photo-sheet/${b.id}${again?'?again=true':''}`);D(x);set(x.rows.length?x.rows.map((r:any)=>({paid:'me',...r})):[{date:'',category:'',amount:'',paid:'me'}])}catch(x:any){E(x.message)}};
  useEffect(()=>{void read()},[]);
  const update=(i:number,p:any)=>set(entries.map((x,j)=>i===j?{...x,agrees:false,seen:true,...p}:x));
@@ -1187,8 +1194,7 @@ function PhotoSheet({b,opts,changed,close}:any){
  const bad=entries.filter(x=>!x.date||!x.category||!(Number(x.amount)>0)).length;
  return <Modal wide title={`Check this sheet: ${b.sup_name}`} sub={`${ddmmyyyy(b.guess.period_start)} to ${ddmmyyyy(b.guess.period_end)}. Compare every line with the photo and correct it. Handwriting is often misread.`} onClose={close}>
   <div className="photosheet">
-   <div className="ps-photo"><div className="row gap"><button className="soft small" onClick={()=>Z(Math.max(100,zoom-50))}>Smaller</button><button className="soft small" onClick={()=>Z(Math.min(400,zoom+50))}>Larger</button><button className="soft small" onClick={()=>T((turn+90)%360)}>Turn</button><a className="soft small" href={src} target="_blank" rel="noopener">Open photo</a></div>
-    <div className="ps-scroll"><img src={src} alt="Hand-filled expense sheet" style={{width:zoom+'%',transform:`rotate(${turn}deg)`}}/></div></div>
+   <PaperPhoto bill={b.id}/>
    <div className="ps-lines">{!d&&!err&&<p role="status">Reading the sheet. You can close this and carry on. It will be under “Uploaded supervisor sheets”.</p>}<ErrorText e={err}/>
     {d&&<>{d.notes.map((n:string)=><Note key={n} kind="warn">{n}</Note>)}
     <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Expense</th><th>On the sheet ₹</th><th className="num">Our record</th><th>Paid by</th><th></th></tr></thead><tbody>{entries.map((x,i)=>{const o=ours(x);return <tr key={i}>

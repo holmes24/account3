@@ -93,16 +93,18 @@ def _rows(gray):
     require(len(chain) >= 8, "The printed names on this sheet could not be read. Take the photo again from straight above, in good light, or type the lines.")
     out = dict(chain)
     known = sorted(out)
+    # Past the last name that was read, go on by the usual height. Two names close together say little about it.
+    usual = sorted((out[b] - out[a]) / (b - a) for a, b in zip(known, known[1:]))[(len(known) - 1) // 2]
     for r in [DATE_ROW, *HEADS, TOTAL_ROW]:
         if r in out:
             continue
         a = max((k for k in known if k < r), default=None)
         b = min((k for k in known if k > r), default=None)
-        if a is None:
-            a, b = known[0], known[1]
-        elif b is None:
-            a, b = known[-2], known[-1]
-        out[r] = out[a] + (out[b] - out[a]) * (r - a) / (b - a)
+        if a is None or b is None:
+            a = b if a is None else a
+            out[r] = out[a] + usual * (r - a)
+        else:
+            out[r] = out[a] + (out[b] - out[a]) * (r - a) / (b - a)
     return out
 
 
@@ -124,6 +126,60 @@ def _columns(ink, top, bottom):
     require(best[0] > 60, "The columns of this sheet could not be found. Take the photo again with the whole sheet inside it, or type the lines.")
     k = ink.width / w
     return best[1] * k, best[2] * k
+
+
+def _middles(ink, at, left, step, height, columns):
+    """{(form row, column): y}: the middle of each box, from the ruled lines around it. The printed names alone are
+    a few dots too high or too low, which is enough to take a ruled line for handwriting."""
+    out, y = {}, dict(at)
+    for c in range(columns + 1):
+        x = left + c * step
+        p = _profile(ink.crop((int(x + step * .1), 0, int(x + step * .9), ink.height)).point(lambda v: 255 if v > 55 else 0), 0)
+        rules = []
+        for i, v in enumerate(p):
+            if v > 120:  # The middle of one line, a few dots thick.
+                if rules and i - rules[-1][-1] <= 2:
+                    rules[-1].append(i)
+                else:
+                    rules.append([i])
+        rules = [sum(g) / len(g) for g in rules if len(g) < height * .3]
+        for r in y:
+            above = max((v for v in rules if v < y[r]), default=None)
+            below = min((v for v in rules if v >= y[r]), default=None)
+            if above is not None and below is not None and height * .7 < below - above < height * 1.4:
+                y[r] = (above + below) / 2  # The next column starts from here, so a slanting row is followed.
+            out[r, c] = y[r]
+    return out
+
+
+def _second_look(gray):
+    """[(text, x, y)] by the better reader of handwritten figures, when this computer has it."""
+    import photo_reader
+    if not photo_reader.available():
+        return []
+    try:
+        found = photo_reader.one_size(gray, 1200)
+    except (OSError, RuntimeError):
+        return []
+    out, k = [], gray.width / 1000  # The reader gives places on a photo 1000 wide.
+    for b in found:
+        xs, ys = [p[0] * k for p in b["box"]], [p[1] * k for p in b["box"]]
+        wide = (max(xs) - min(xs)) / max(1, len(b["text"]))
+        for m in re.finditer(r"\S+", b["text"]):  # Figures of several boxes can come as one piece of text.
+            out.append((m[0], min(xs) + (m.start() + m.end()) / 2 * wide, sum(ys) / len(ys)))
+    return out
+
+
+def _in_boxes(words, middle, left, step, height):
+    """{(form row, column): text}"""
+    out = {}
+    for text, x, y in words:
+        c = int((x - left) // step)
+        rows = [k[0] for k in middle if k[1] == c]
+        r = min(rows, key=lambda r: abs(middle[r, c] - y)) if rows else None
+        if r is not None and abs(middle[r, c] - y) < height * .5:
+            out[r, c] = out.get((r, c), "") + text
+    return out
 
 
 def _figure(text):
@@ -159,15 +215,30 @@ def read(raw, start, end):
         raise
     height = sorted((at[b] - at[a]) / (b - a) for a, b in zip(order, order[1:]))[len(order) // 2]
 
+    words, day = _second_look(gray), r"(\d{1,2})[/.-](\d{1,2})(?:[/.-]\d{2,4})?"
+    # A cycle to the 31st has eleven dates. The boxes start at the first date, and Total comes after the last one.
+    heads = [(x - left) / step for text, x, y in words if re.fullmatch(day, text) and abs(y - at[DATE_ROW]) < height * 1.5]
+    if any(-1 < c < 0 for c in heads) and left > step:
+        left -= step
+        heads = [c + 1 for c in heads]
+    columns = COLUMNS + 1 if any(COLUMNS <= c < COLUMNS + 1 for c in heads) and left + (COLUMNS + 1.5) * step < gray.width else COLUMNS
+    middle = _middles(ink, at, left, step, height, columns)
+    better = _in_boxes(words, middle, left, step, height)
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    written = [(c, m) for c in range(columns) if (m := re.fullmatch(day, better.get((DATE_ROW, c), "")))]
+    days = {(d.day, d.month) for d in (first + timedelta(days=n) for n in range((last - first).days + 1))}
+    if len(written) >= 3 and not any((int(m[1]), int(m[2])) in days for _, m in written):
+        raise ValueError(f"The dates written on this sheet are {written[0][1][0]} to {written[-1][1][0]}, not the dates that were chosen for it. Upload it again and choose the dates on the sheet.")
+
     def cell(r, c):
         """The inside of one box, or None when nothing is written there."""
-        x, y, half = left + c * step, at[r], height * .56
+        x, y, half = left + c * step, middle[r, c], height * .56
         box = (int(x + step * .07), int(y - half), int(x + step * .95), int(y + half))
         strokes = ink.crop(box).point(lambda v: 255 if v > 55 else 0)
         # Ruled lines run right across the box. Handwriting does not.
         across, down = _profile(strokes, 0), _profile(strokes, 1)
-        a = max((i + 1 for i, v in enumerate(across[:len(across) // 3]) if v > 140), default=0)
-        b = min((i for i, v in enumerate(across) if i > len(across) * 2 // 3 and v > 140), default=len(across))
+        a = max((i + 3 for i, v in enumerate(across[:len(across) // 3]) if v > 140), default=0)  # With the soft edge of the line.
+        b = min((i - 2 for i, v in enumerate(across) if i > len(across) * 2 // 3 and v > 140), default=len(across))
         l = max((i + 1 for i, v in enumerate(down[:len(down) // 6]) if v > 170), default=0)
         inner = strokes.crop((l, a, strokes.width, b))
         if not inner.width or not inner.height or sum(_profile(inner, 0)) / inner.height < 255 * .012:
@@ -178,7 +249,7 @@ def read(raw, start, end):
         clean = ImageOps.invert(ink.crop((box[0] + l, box[1] + a, box[2], box[1] + b)).point(lambda v: min(255, v * 2)))
         return ImageOps.expand(clean.resize((clean.width * 80 // max(1, clean.height), 80), Image.LANCZOS), 20, 255)
 
-    wanted = {(r, c): im for r in order for c in range(COLUMNS + 1) if (im := cell(r, c)) is not None}
+    wanted = {(r, c): im for r in order for c in range(columns + 1) if (im := cell(r, c)) is not None}
 
     def look(item):
         (r, c), im = item
@@ -187,9 +258,9 @@ def read(raw, start, end):
     with ThreadPoolExecutor(max(2, min(4, os.cpu_count() or 2))) as pool:
         seen = dict(pool.map(look, wanted.items()))
 
-    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    seen.update({(DATE_ROW, c): m[0] for c, m in written})
     offsets = {}
-    for c in range(COLUMNS):
+    for c in range(columns):
         m = re.match(r"\d{1,2}", seen.get((DATE_ROW, c), ""))
         for d in (first + timedelta(days=n) for n in range((last - first).days + 1)):
             if m and d.day == int(m[0]):
@@ -198,18 +269,20 @@ def read(raw, start, end):
     shift = max(offsets, key=lambda k: len(offsets[k]), default=0)
     certain = len(offsets.get(shift, [])) >= 2
     shift = shift if certain else 0
-    day_of = {c: (first + timedelta(days=c + shift)).isoformat() for c in range(COLUMNS) if 0 <= c + shift <= (last - first).days}
+    day_of = {c: (first + timedelta(days=c + shift)).isoformat() for c in range(columns) if 0 <= c + shift <= (last - first).days}
 
     value = {k: _figure(v) for k, v in seen.items() if k[0] != DATE_ROW}
+    tesseract = dict(value)
+    value.update({k: _figure(v) for k, v in better.items() if k[0] != DATE_ROW and _figure(v)})
     adds = lambda keys, total: bool(total) and all(value[k] for k in keys) and abs(sum(float(value[k]) for k in keys) - float(total)) < .005
-    by_col = {c: [(r, c) for r in HEADS if (r, c) in value] for c in range(COLUMNS)}
-    by_row = {r: [(r, c) for c in range(COLUMNS) if (r, c) in value] for r in HEADS}
+    by_col = {c: [(r, c) for r in HEADS if (r, c) in value] for c in range(columns)}
+    by_row = {r: [(r, c) for c in range(columns) if (r, c) in value] for r in HEADS}
     # Where a column does not add up, look at its boxes again in two other ways and keep the reading that does.
     doubtful = [k for c, keys in by_col.items() if len(keys) <= 6 and not adds(keys, value.get((TOTAL_ROW, c), "")) for k in [*keys, (TOTAL_ROW, c)] if k in wanted]
     with ThreadPoolExecutor(max(2, min(4, os.cpu_count() or 2))) as pool:
         again = list(pool.map(lambda job: (job[0], _figure(_tesseract(wanted[job[0]], "--psm", job[1], "-c", "tessedit_char_whitelist=0123456789.,"))),
                               [(k, psm) for k in doubtful for psm in ("8", "13")]))
-    ways = {k: [v for v in dict.fromkeys([value[k], *[f for j, f in again if j == k]]) if v] for k in doubtful}
+    ways = {k: [v for v in dict.fromkeys([value[k], tesseract.get(k, ""), *[f for j, f in again if j == k]]) if v] for k in doubtful}
     for c, keys in by_col.items():
         if (TOTAL_ROW, c) not in ways or not all(ways.get(k) for k in keys):
             continue
@@ -220,7 +293,7 @@ def read(raw, start, end):
     for k in doubtful:
         value[k] = value[k] or next(iter(ways[k]), "")
     down = {k for c, keys in by_col.items() if adds(keys, value.get((TOTAL_ROW, c), "")) for k in keys}
-    along = {k for r, keys in by_row.items() if adds(keys, value.get((r, COLUMNS), "")) for k in keys}
+    along = {k for r, keys in by_row.items() if adds(keys, value.get((r, columns), "")) for k in keys}
     # One figure alone beside its total can be misread the same way twice, so it needs both totals.
     good = {k for k in down if len(by_col[k[1]]) > 1} | {k for k in along if len(by_row[k[0]]) > 1} | (down & along)
     out, unread = [], []

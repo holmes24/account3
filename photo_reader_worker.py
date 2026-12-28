@@ -1,6 +1,7 @@
 """Runs in the separate reader environment (.venv-reader). Reads photos on this computer; sends nothing anywhere.
 
 One JSON request per line: {"path": photo, "sizes": [1200, 960]}. One JSON answer per line: {"passes": [[block, ...], ...]}.
+{"path": photo, "columns": 14} reads a ruled table with that many columns instead, see table_reader.py.
 A block is {"text", "score", "box": four corners as [x, y]}, with the corners scaled to a photo 1000 wide.
 """
 import json
@@ -40,7 +41,11 @@ def main():
     for line in open(0, encoding="utf8"):
         try:
             job = json.loads(line)
-            answer = dict(passes=read(reader, job["path"], job["sizes"]))
+            if "columns" in job:
+                import table_reader
+                answer = dict(passes=table_reader.read(reader, job["path"], job["columns"]))
+            else:
+                answer = dict(passes=read(reader, job["path"], job["sizes"]))
         except Exception as error:
             answer = dict(error=f"{type(error).__name__}: {error}"[:300])
         out.write(json.dumps(answer, ensure_ascii=False) + "\n")

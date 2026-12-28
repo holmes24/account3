@@ -233,9 +233,10 @@ def xlsx(db, u, **filters):
 def _read_sheet(raw):
     from io import BytesIO
     from openpyxl import load_workbook
-    sheet = load_workbook(BytesIO(raw), data_only=True, read_only=True).active
+    book = load_workbook(BytesIO(raw), data_only=True, read_only=True)
     head, out = None, []
-    for row in sheet.iter_rows(values_only=True):
+    # The payment tab may not be the first one, or the one open when the file was saved.
+    for sheet, row in ((s, r) for s in book.worksheets for r in s.iter_rows(values_only=True)):
         cells = ["" if v is None else v for v in row]
         if head is None:
             require("SHEET ID" not in [str(c).strip().upper() for c in cells],

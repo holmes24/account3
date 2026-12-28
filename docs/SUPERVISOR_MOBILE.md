@@ -31,6 +31,16 @@ Links and WhatsApp work side by side. A supervisor can use either one. Everythin
 6. Send one photo and check it under **Messages**. **Needs Accounts** means it could not be filed. **Change** files a bill or QR that is still to be checked as something else. A photo already added to a draft, paid or sent as a sheet is not moved.
 7. A number nobody linked shows under **Numbers not linked yet**. Its photo is not opened, so ask the person to send it again after linking. Accounts must be running for photos to be read.
 
+### Connecting straight to Meta
+
+`field_whatsapp.py` takes messages from Meta's own WhatsApp Cloud API, with no company between and no monthly fee. It can be on together with Interakt, on a different number. Never use the attendance number: switching a number on at Meta takes it away from Interakt.
+
+1. As Signatory, open **Connection → Meta direct**. In the app at Meta, under WhatsApp, Configuration, enter the address ending in `/meta` and the verify token shown there, and subscribe to `messages`.
+2. Enter the Phone number ID, WhatsApp Business account ID, App secret and a system user access token with `whatsapp_business_messaging` and `whatsapp_business_management`. They are kept only after Meta accepts them, in the workspace secrets folder.
+3. If the number is not on yet, choose a 6-digit PIN there. Then publish the app at Meta.
+4. Meta keeps a photo for 7 days. If the access token ends, photos wait, the WhatsApp page says so, and they come in after a new token is saved.
+5. WhatsApp may hide the phone number of a person who uses a username. Such a person appears under **Numbers not linked yet** as "Number hidden by WhatsApp" and is linked the same way.
+
 ### Reading from the attendance website
 
 When neither Interakt nor the attendance server may change, open **Connection**, **Read photos from the attendance website**, as Signatory, and sign in with an attendance login. FieldLedger then looks at today's photo list once a minute and takes photos from linked numbers only. A manual-team login is safest, because other logins may not see photos from numbers that are not registered there. The password is not kept. Excel files do not come this way, and a number registered for attendance does not work well, because attendance keeps only its photos for the day's check-in.

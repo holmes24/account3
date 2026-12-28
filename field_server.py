@@ -7,6 +7,7 @@ are not served here at all: any other address answers "Not found".
 import json
 import os
 import field_interakt
+import field_whatsapp
 import shutil
 import sqlite3
 import subprocess
@@ -24,6 +25,7 @@ PORT = int(os.getenv("FIELD_PORT", "8786"))
 app = FastAPI(title="FieldLedger supervisor links", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(build_public_router())
 app.include_router(field_interakt.router)
+app.include_router(field_whatsapp.router)
 
 
 @app.middleware("http")

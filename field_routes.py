@@ -228,6 +228,16 @@ def build_router(user):
         with transaction() as db:
             return field_interakt.set_reply_key(db, u, p.get("key"))
 
+    @r.post("/whatsapp-inbox/meta")
+    def whatsapp_from_meta(p: dict, u=Depends(user)):
+        import field_whatsapp
+        if "pin" in p:
+            return field_whatsapp.register(u, p["pin"])
+        if "stop" in p or "replies" in p:
+            with transaction() as db:
+                return field_whatsapp.change(db, u, p)
+        return field_whatsapp.save(u, p)
+
     @r.post("/whatsapp-inbox/attendance")
     def whatsapp_from_attendance(p: dict, u=Depends(user)):
         import field_attendance

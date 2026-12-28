@@ -625,7 +625,7 @@ class BankDetails(WageComparisons):
         self.assertEqual([x["id"] for x in self.acct.get("/api/bank-details/suggest?name=farhan pathan").json()], [bid], "Used before, so it is suggested next time")
         raw = self.acct.get(f"/api/wage-comparisons/{cid}/bank-sheet")
         self.assertEqual(raw.status_code, 200, raw.text)
-        values = [c.value for row in load_workbook(io.BytesIO(raw.content)).active.iter_rows() for c in row]
+        values = [c.value for row in load_workbook(io.BytesIO(raw.content))["Bank payments"].iter_rows() for c in row]
         for expected in ("Sunita Pathan", "Farhan Pathan", "123456789012", "SBIN0001234", "Later Coordinator", "Family", 50.0, 100.0):
             self.assertIn(expected, values)
         with connect() as db:
@@ -675,35 +675,35 @@ class BankDetails(WageComparisons):
 
     def test_bank_sheet_side_by_side_period_sheet_and_pc_name(self):
         self.assertEqual(self.acct.post("/api/bank-details", json=dict(name="No Bank", account_no="61616161", ifsc="UTIB0000009")).status_code, 400, "Bank name is required")
-        own = self.ok(self.acct.post("/api/bank-details", json=dict(bank="SARASWAT CO-OPERATIVE BANK", name="Santosh Kadam", account_no="510000000530990", ifsc="SRCB0000345")))["id"]
-        body = self.manual([self.team("Santosh & Shalini", (400, 19, 0, 0, 0), [dict(name="Santosh Kadam", rate="8"), dict(name="Shalini Kadam", rate="8")])],
+        own = self.ok(self.acct.post("/api/bank-details", json=dict(bank="SARASWAT CO-OPERATIVE BANK", name="Ravi Sample", account_no="990000000000123", ifsc="UTIB0000345")))["id"]
+        body = self.manual([self.team("Ravi & Asha", (400, 19, 0, 0, 0), [dict(name="Ravi Sample", rate="8"), dict(name="Asha Sample", rate="8")])],
                            period_from="2026-06-08", period_to="2026-06-14")
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
         self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
         self.checks("wage", cid)
         self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/pc-name", json=dict(pc_name="Vaibhav Sir")))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/pc-name", json=dict(pc_name="Rohan Kale")))
         for y in self.acct.get(f"/api/wage-comparisons/{cid}/payees").json():
             self.ok(self.acct.post(f"/api/wage-comparisons/payees/{y['id']}/bank", json=dict(beneficiary=own)))
         raw = self.acct.get(f"/api/wage-comparisons/{cid}/bank-sheet?paid_from=YES BANK&remark=FE WAGES")
         self.assertEqual(raw.status_code, 200, raw.text)
-        grid = [[c.value for c in row] for row in load_workbook(io.BytesIO(raw.content)).active.iter_rows()]
+        grid = [[c.value for c in row] for row in load_workbook(io.BytesIO(raw.content))["Bank payments"].iter_rows()]
         head = next(r for r in grid if r and r[0] == "Sr. No")
         rows_ = [dict(zip(head, r)) for r in grid if r and isinstance(r[0], int)]
         self.assertEqual(len(rows_), 2, "One row per worker")
         first, second = rows_
-        self.assertEqual((first["PC NAME"], first["H&M"], first["S&L"], first["RATE"], first["IN A/C"], first["PERIOD"]), ("Vaibhav Sir", 400, 19, 8, 3352, "8.6.26 to 14.6.26"))
+        self.assertEqual((first["PC NAME"], first["H&M"], first["S&L"], first["RATE"], first["IN A/C"], first["PERIOD"]), ("Rohan Kale", 400, 19, 8, 3352, "8.6.26 to 14.6.26"))
         self.assertIsNone(second["H&M"], "Team plates are shown once")
         self.assertEqual((second["WORKING STAFF NAME"], second["BANK HOLDER NAME"], second["ACCOUNT NUMBER"], second["BANK"]),
-                         ("Shalini Kadam", "Santosh Kadam", "510000000530990", "SARASWAT CO-OPERATIVE BANK"))
-        self.assertEqual(second["PARTICULARS"], "FE WAGES FROM 8.6.26 to 14.6.26 (419@8) FOR SHALINI KADAM")
+                         ("Asha Sample", "Ravi Sample", "990000000000123", "SARASWAT CO-OPERATIVE BANK"))
+        self.assertEqual(second["PARTICULARS"], "FE WAGES FROM 8.6.26 to 14.6.26 (419@8) FOR ASHA SAMPLE")
         self.assertEqual((second["PAID FROM (BANK/GPAY)"], second["REMARK"]), ("YES BANK", "FE WAGES"))
         flat = [c for r in grid for c in r]
         self.assertIn("Total plates: 419", flat)
         week = self.acct.get("/api/bank-sheets?start=2026-06-08&end=2026-06-14")
         self.assertEqual(week.status_code, 200, week.text)
-        self.assertIn("Shalini Kadam", [c.value for row in load_workbook(io.BytesIO(week.content)).active.iter_rows() for c in row])
+        self.assertIn("Asha Sample", [c.value for row in load_workbook(io.BytesIO(week.content))["Bank payments"].iter_rows() for c in row])
         self.assertEqual(self.acct.get("/api/bank-sheets?start=2030-01-01&end=2030-01-07").status_code, 400)
         self.assertNotEqual(self.field.get("/api/bank-sheets?start=2026-06-08&end=2026-06-14").status_code, 200, "Finance only")
 
@@ -792,7 +792,7 @@ class BankDetails(WageComparisons):
         raw = self.acct.get("/api/bank-sheets?start=2026-04-06&end=2026-04-12")
         self.assertEqual(raw.status_code, 200, raw.text)
         book = load_workbook(io.BytesIO(raw.content))
-        sheet = book.active
+        sheet = book["Bank payments"]
         head = None
         for row in sheet.iter_rows():
             values = [c.value for c in row]
@@ -812,10 +812,86 @@ class BankDetails(WageComparisons):
         self.assertEqual(done["count"], 1)
         again = self.ok(self.acct.post("/api/wage-payments/import", json=dict(document=doc)))
         self.assertEqual((again["ready"], again["skipped"][0]["reason"]), ([], "Already marked paid."))
-        unpaid = load_workbook(io.BytesIO(self.acct.get("/api/bank-sheets?start=2026-04-06&end=2026-04-12").content)).active
+        unpaid = load_workbook(io.BytesIO(self.acct.get("/api/bank-sheets?start=2026-04-06&end=2026-04-12").content))["Bank payments"]
         names = [c.value for row in unpaid.iter_rows() for c in row]
         self.assertIn("Up Two", names)
         self.assertNotIn("Up One", names, "The weekly sheet lists unpaid rows by default")
+
+    def test_wage_sheets_follow_the_office_layout(self):
+        """Same headings, places and formulas as the office's own two sheets, with exactly the approved amounts."""
+        def grid(raw, tab, values=True):
+            return load_workbook(io.BytesIO(raw), data_only=values)[tab]
+        holder = self.ok(self.acct.post("/api/bank-details", json=dict(bank="Layout Bank", name="Chitra Layout", account_no="00880011220033", ifsc="UTIB0000101")))["id"]
+        def approve(lines, wage_type):
+            body = self.manual(lines, period_from="2026-09-07", period_to="2026-09-13", wage_type=wage_type)
+            cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
+            v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
+            draft = self.acct.get(f"/api/wage-comparisons/{cid}/report").content
+            self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+            self.checks("wage", cid)
+            self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
+            for y in self.acct.get(f"/api/wage-comparisons/{cid}/payees").json():
+                self.ok(self.acct.post(f"/api/wage-comparisons/payees/{y['id']}/bank", json=dict(beneficiary=holder)))
+            return cid, draft
+        pair = [dict(name="Asha Layout", rate="7.5"), dict(name="Chitra Layout", rate="7.5")]
+        contractor = dict(self.team("Gita Layout", (586, 0, 0, 0, 0), [dict(name="Gita Layout", rate="16")]), role="Contractor")
+        cid, draft = approve([self.team("Asha and Chitra", (400, 60, 20, 13, 0), pair), contractor], "Regular wages")
+        fe, _ = approve([dict(self.team("FE pair", (201, 0, 0, 0, 0), pair), role="FE")], "Regular wages")
+        with connect() as db:  # as an FE wage from Scanify is kept: the team's rate, and each worker's share in rupees
+            db.execute("UPDATE wage_comparison SET wage_type='FE wages' WHERE id=?", (fe,))
+            db.execute("UPDATE wage_comparison_line SET team_rate='15' WHERE comparison=?", (fe,))
+            db.execute("UPDATE wage_comparison_payee SET rate=amount,units='1',unrounded=amount WHERE line IN (SELECT id FROM wage_comparison_line WHERE comparison=?)", (fe,))
+            db.commit()
+        self.ok(self.acct.post(f"/api/wage-comparisons/{fe}/pc-name", json=dict(pc_name="Layout PC")))
+
+        ws = grid(draft, "Wages 7-13.9.26")
+        self.assertIn("NOT APPROVED", ws["A1"].value)
+        self.assertEqual(ws["Y6"].value, "BANK DETAILS MISSING")
+
+        dates = "?start=2026-09-07&end=2026-09-13&paid_from=YES BANK"
+        got = {k: self.acct.get(f"/api/wage-reports/{k}{dates}") for k in ("regular", "fe")}
+        self.assertIn('"Wages Sheet 7.9 to 13.9.26.xlsx"', got["regular"].headers["content-disposition"])
+        raw, fe_raw = got["regular"].content, got["fe"].content
+        self.assertEqual(load_workbook(io.BytesIO(raw)).sheetnames, ["Wages 7-13.9.26"], "One file, one sheet")
+        self.assertEqual(load_workbook(io.BytesIO(fe_raw)).sheetnames, ["FE-Working (7.9 to 13.9.26)"], "One file, one sheet")
+        self.assertEqual(load_workbook(io.BytesIO(self.acct.get("/api/bank-sheets" + dates).content)).sheetnames, ["Bank payments"])
+        self.assertEqual(self.acct.get("/api/wage-reports/fe?start=2030-01-01&end=2030-01-07").status_code, 400)
+        self.assertNotEqual(self.field.get("/api/wage-reports/regular" + dates).status_code, 200, "Finance only")
+        import wage_comparisons
+        with connect() as db:
+            seen = wage_comparisons.report(db, dict(id=1, role="Verifier"), cid)[0]
+        self.assertIsNone(load_workbook(io.BytesIO(seen)).active["Z6"].value, "No bank accounts for the Verifier")
+        ws, formulas = grid(raw, "Wages 7-13.9.26"), grid(raw, "Wages 7-13.9.26", False)
+        self.assertEqual((ws["A1"].value, ws["A2"].value), ("WAGES", "For the period 7.9.26 to 13.9.26 etc."))
+        self.assertEqual([ws[c + "5"].value.strip() for c in "ABDTUV"], ["Sr. No.", "Name", "ULB", "Net Amount", "Remark / Rate Per day", "Submission Period"])
+        self.assertEqual([ws.cell(5, n).value.strip() for n in range(24, 33)],
+                         ["DATE", "Payment Dep. on A/c.", "ACCOUNT NUMBER", "IFSC CODE", "BANK", "Amount", "Narration", "Work Place", "BANK"])
+        self.assertIn("M6:M7", [str(x) for x in ws.merged_cells.ranges], "Team plates are one cell")
+        self.assertEqual([ws[c + "6"].value for c in "GHIJMNOT"], [400, 60, 20, 13, 493, ws["N6"].value, 3698, 3698])
+        self.assertEqual((formulas["O7"].value, formulas["T7"].value, formulas["AC7"].value), ("=ROUND(M6*7.5,0)", "=+O7+R7+Q7+S7", "=+T7"))
+        self.assertEqual(ws["U6"].value, "Plate Work @15/- per plate (50% Sharing work)")
+        self.assertEqual(ws["AD6"].value, "Wages from 7.9.26 to 13.9.26 (493 plates), Plate Work @15/- per plate (50% Sharing work) For Asha Layout")
+        self.assertFalse(ws["AD7"].value.endswith("Layout"), "Paid to the worker's own account")
+        self.assertEqual((ws["Y6"].value, ws["Z6"].value, ws["AF6"].value), ("CHITRA LAYOUT", "00880011220033", "YES BANK"))
+        self.assertTrue(ws["AI6"].value.startswith("BEING WAGES WORKED BY ASHA LAYOUT FOR RS.3698/- FOR "))
+        flat = {c.value: c for row in ws.iter_rows() for c in row if c.value is not None}
+        self.assertIn("LIST-1 OF PLATE WORK BY CONTRACTORS", flat)
+        net = flat["NET AMOUNT :"].row
+        self.assertEqual([ws[f"T{net + n}"].value for n in (0, 1)], [3698 * 2 + 9376, 493 + 586])
+        gross = flat["Gross :  "].row
+        self.assertEqual((ws[f"AC{gross}"].value, ws[f"AD{gross}"].value), (16772, 0), "Bank amounts equal the wages")
+
+        ws, formulas = grid(fe_raw, "FE-Working (7.9 to 13.9.26)"), grid(fe_raw, "FE-Working (7.9 to 13.9.26)", False)
+        self.assertEqual((ws["A1"].value, ws["A2"].value), ("FE-WEEKLY WAGES", "7.9.2026 TO 13.9.2026"))
+        self.assertEqual([ws.cell(3, n).value.strip() for n in range(1, 11)], ["PC NAME", "REMARK", "WORKING STAFF", "H&M", "RATE", "S&L", "RATE", "IN A/C.", "PERIOD", "ULB"])
+        self.assertEqual([ws[c + "4"].value for c in "ACDEH"], ["LAYOUT PC", "ASHA LAYOUT", 201, 7.5, 1508])
+        self.assertEqual((formulas["H4"].value, formulas["H5"].value, formulas["Q5"].value), ("=ROUND(+(D4*E4)+(F4*G4),0)", "=+H4", "=+H5"))
+        self.assertEqual(ws["R4"].value, "FE WAGES FROM 7.9.26 to 13.9.26 (201@7.5) FOR ASHA LAYOUT")
+        self.assertEqual((ws["C8"].value, ws["D8"].value, ws["H8"].value, ws["R8"].value, ws["H11"].value), ("No.of Team : 1", 201, 3016, 0, 201))
+        for sheet, file in ((ws, fe_raw), (grid(raw, "Wages 7-13.9.26"), raw)):
+            calculated = grid(file, sheet.title, False)
+            empty = [c.coordinate for row in calculated.iter_rows() for c in row if c.data_type == "f" and sheet[c.coordinate].value is None and not str(c.value).startswith("=IF(")]
+            self.assertEqual(empty, [], "Every formula carries its answer, for Protected View and phones")
 
     def test_employee_picker_lists_known_employees(self):
         with connect() as db:
@@ -2449,6 +2525,111 @@ class ProcessSheetDec2026(Base):
         bus = best([["म.रा.मा.प.म"], [f"0013451{d}/{m}/{y} 17:09"], ["फुल 1x2५५.००"], ["रोख = ३ २५५.००"]])
         self.assertEqual((bus["date"], bus["category"], bus["amount"]), (when.isoformat(), "Travelling", "255.00"))
 
+    def test_photo_of_the_expenses_format_is_read_box_by_box(self):
+        """A tilted photo for the 21st to the 31st: empty boxes stay empty, and the eleventh date is not taken as the total."""
+        import io
+        from unittest import mock
+        from PIL import Image, ImageDraw, ImageFont
+        import photo_reader
+        import sheet_reader
+        from expense_format import HEADS
+        im = Image.new("L", (2400, 3000), 235)
+        d = ImageDraw.Draw(im)
+        font = ImageFont.load_default(26)
+        left, step, top, high = 700, 130, 300, 42
+        y = lambda r: top + (r - 8) * high
+        for r in range(8, 64):
+            d.line((40, y(r), left + 12 * step, y(r)), fill=20, width=3)
+        for x in [40, *(left + c * step for c in range(13))]:
+            d.line((x, y(8), x, y(63)), fill=20, width=3)
+        for r, name in [(8, "Date"), *((r, h[1]) for r, h in HEADS.items()), (62, "Total :")]:
+            d.text((50, y(r) + 6), name[:42], fill=10, font=font)
+        petrol, auto, words = 10, 35, []
+        figures = {(petrol, 0): "106", (auto, 1): "150", (auto, 10): "60", (petrol, 11): "106", (auto, 11): "210",
+                   (62, 0): "106", (62, 1): "150", (62, 10): "60", **{(8, c): f"{21 + c}/12" for c in range(11)}, (8, 11): "Total"}
+        for (r, c), text in figures.items():
+            d.text((left + c * step + 25, y(r) + 5), text, fill=30, font=font)
+            words.append((text, left + c * step + 60, y(r) + high / 2))
+        tilt = 1.0
+        photo = io.BytesIO()
+        im.rotate(tilt, Image.BICUBIC, fillcolor=235).save(photo, "PNG")
+
+        def seen(gray, size):  # The figures' places on the straightened photo, as the reader gives them.
+            return [dict(text=t, score=1, box=[[(x + a) / 2.4, (v + b) / 2.4] for a, b in ((-30, -14), (30, -14), (30, 14), (-30, 14))]) for t, x, v in words]
+        with mock.patch.object(photo_reader, "available", return_value=True), mock.patch.object(photo_reader, "one_size", side_effect=seen):
+            got = sheet_reader.read(photo.getvalue(), "2026-12-21", "2026-12-31")
+            self.assertEqual([(x["date"], x["category"], x["amount"], x["agrees"]) for x in got["rows"]],
+                             [("2026-12-21", "Petrol", "106", True), ("2026-12-22", "Auto", "150", True), ("2026-12-31", "Auto", "60", True)])
+            with self.assertRaisesRegex(ValueError, "21/12 to 31/12"):
+                sheet_reader.read(photo.getvalue(), "2026-12-01", "2026-12-10")
+
+    def test_real_handwriting_in_a_ruled_expense_sheet(self):
+        """Words as the free reader gives them for photos of hand-filled sheets: 401- is 40/-, and remarks run across the columns."""
+        import photo_reader as pr, table_sheets as ts
+        from datetime import date, timedelta
+        self.assertEqual(["40"], ts.figures("40/-"))
+        self.assertEqual("175", ts.figures("1751-")[0])
+        self.assertEqual("2100", ts.figures("2.100/-")[0])
+        self.assertEqual("201", ts.figures("\u0968\u0966|")[0])
+        self.assertEqual([], ts.figures("shop"))
+        days = [date(2026, 8, 11) + timedelta(days=n) for n in range(10)]
+        self.assertEqual((["2026-08-13"], True), ts.day_in(["13108"], days))
+        self.assertIsNone(ts.day_in(["2026"], days))
+        heads = [n for n, _ in pr._HEADS]
+        def sheet(cells, dates):
+            words = [dict(column=c, y=50, x=.5, text=n, score=1) for c, n in enumerate(["Date", "Descriptions", "Petrol", "Xerox", "Travelling Exp.", "Water Bottle", "Water Can",
+                     "Traning", "Courier", "Auto", "Mattress", "Stationery", "Room Accessories", "Other Exp."])]
+            words += [dict(column=0, y=y, x=.5, text=t, score=1) for y, t in dates]
+            words += [dict(column=heads.index(n) + 2, y=y, x=.5, text=t, score=1) for n, y, t in cells]
+            return dict(columns=14, rows=[20, 80, 180, 280, 380, 480, 580], height=600, cells=[words, [dict(w) for w in words]])
+        dates = [(130, "13108"), (230, "14108"), (330, "20/08")]
+        read = lambda cells: ts.expense(sheet(cells, dates), "2026-08-11", "2026-08-20", pr._HEADS)
+        got = read([("Auto", 130, "401-"), ("Auto", 230, "201-"), ("Auto", 330, "201-"), ("Auto", 530, "801-"), ("Travelling", 230, "1751-"), ("Travelling", 330, "70/-"), ("Travelling", 530, "2451-")])
+        self.assertEqual({("2026-08-13", "Auto", "40"), ("2026-08-14", "Auto", "20"), ("2026-08-20", "Auto", "20"), ("2026-08-14", "Travelling", "175"), ("2026-08-20", "Travelling", "70")},
+                         {(x["date"], x["category"], x["amount"]) for x in got["rows"]})
+        self.assertTrue(all(x["agrees"] for x in got["rows"]))
+        # One digit was read wrongly. The total shows which, and the column is still marked for checking.
+        got = read([("Other", 130, "290"), ("Other", 230, "230"), ("Other", 330, "250"), ("Other", 530, "830")])
+        self.assertEqual({"290", "250"}, {x["amount"] for x in got["rows"]})
+        self.assertFalse(any(x["agrees"] for x in got["rows"]))
+        # A column that does not match its total, or has none, is never called sure.
+        got = read([("Petrol", 130, "50"), ("Petrol", 230, "70"), ("Petrol", 530, "500"), ("Auto", 330, "142")])
+        self.assertFalse(any(x["agrees"] for x in got["rows"]))
+        self.assertIn("add up to \u20b9120", " ".join(got["notes"]))
+
+    def test_real_handwriting_in_a_ruled_wage_sheet(self):
+        import table_sheets as ts
+        words = [(1, 85, "TEAM NAME"), (1, 145, "Sample One"), (1, 200, "Sample Two"), (1, 300, "Sample Six")]
+        words += [(c, 105, f"{21 + c}/02/2026") for c in range(2, 8)] + [(8, 105, "/ /2026")]
+        words += [(c, 150, str(v)) for c, v in zip(range(2, 8), (104, 98, 100, 103, 103, 91))] + [(8, 145, "599 Total")] + [(2, 300, "\u0968\u0966"), (3, 300, "5")]
+        cells = [dict(column=c, y=y, x=.5, text=t, score=1) for c, y, t in words]
+        got = ts.wage(dict(columns=9, rows=[23, 53, 85, 120, 170, 222, 274, 326, 378], height=400, cells=[cells, cells]), "2026-02-23", "2026-03-01")
+        self.assertEqual(["Sample One & Sample Two", "Sample Six"], [w["name"] for w in got["workers"]])
+        self.assertEqual("599", got["workers"][0]["total"])
+        self.assertEqual([True, False], [w["agrees"] for w in got["workers"]])
+        self.assertEqual({"2026-02-23": "20", "2026-02-24": "5"}, got["workers"][1]["days"])
+
+    def test_bent_ruled_table_is_found_and_read(self):
+        import photo_reader as pr
+        from PIL import Image, ImageDraw, ImageFont
+        if not pr.interpreter():
+            self.skipTest("The photo reader is not installed.")
+        im = Image.new("L", (1600, 1100), 235)
+        draw, font = ImageDraw.Draw(im), ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf" if os.name == "nt" else "DejaVuSans.ttf", 34)
+        edges = [100 + 160 * n for n in range(10)][:10]
+        bend = lambda x, y: (x * .93 + y * .05, y + x * .02 + 12 * ((x - 800) / 800) ** 2)
+        for x in edges:
+            draw.line([bend(x, y) for y in range(100, 901, 20)], fill=30, width=4)
+        for y in range(100, 901, 100):
+            draw.line([bend(x, y) for x in range(100, 1541, 20)], fill=30, width=4)
+        for c in range(9):
+            draw.text(bend(edges[c] + 40, 230), str(120 + c * 10), font=font, fill=30)
+        self.addCleanup(pr._stop)
+        got = pr.table(im, 9)
+        self.assertEqual(9, got["columns"])
+        self.assertEqual({(c, str(120 + c * 10)) for c in range(1, 9)}, {(w["column"], w["text"]) for w in got["cells"][0]})
+        self.assertIsNone(pr.table(im, 14))
+
     def test_photo_reader_older_expense_sheet(self):
         import photo_reader as pr
         def block(text, x, y):
@@ -2921,7 +3102,7 @@ class ProcessSheetDec2026(Base):
         r = self.acct.get("/api/bank-sheets?start=2026-10-19&end=2026-10-25&rows=unpaid")
         self.assertEqual(r.status_code, 200, r.text)
         book = load_workbook(BytesIO(r.content))
-        ws = book.active
+        ws = book["Bank payments"]
         head = next(i for i, row in enumerate(ws.iter_rows(values_only=True), 1) if row and "PAYEE ID" in row)
         names = [c.value for c in ws[head]]
         at = next(i for i in range(head + 1, ws.max_row + 1) if ws.cell(i, names.index("PAYEE ID") + 1).value == f"BP-{bid:05d}")
@@ -3375,6 +3556,109 @@ class SupervisorLinks(Base):
             with connect() as db:
                 db.execute("DELETE FROM fs_interakt_unknown WHERE phone='919999000076'"); db.commit()
         self.assertIsNone(self.ok(self.sig.get("/api/whatsapp-inbox"))["passing"])
+
+    def test_whatsapp_straight_from_meta(self):
+        import hashlib
+        import hmac
+        import field_interakt as wa
+        import field_whatsapp as fw
+        from field_server import app as field_app
+        from unittest.mock import patch
+        sid, phone_page, path = self.make("Meta QA")
+        other, _, _ = self.make("Meta Hidden QA")
+        number, hidden, token, secret = "919999000061", "IN.90000000000000000061", "T" * 60, "ab" * 16
+        self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json=dict(phone=number)))
+        real, asked, bad, pictures = httpx.Client, [], [], {"m1": self.picture(181), "m2": self.picture(182), "m3": self.picture(183)}
+        def meta(request):
+            path = request.url.path.split("/", 2)[2]
+            asked.append((request.method, path, json.loads(request.content) if request.content else None))
+            self.assertEqual(request.headers["authorization"], "Bearer " + token)
+            if bad:
+                return httpx.Response(401, json=dict(error=dict(code=190)))
+            if path == "11111111111":
+                return httpx.Response(200, json=dict(display_phone_number="+91 99990 00060", verified_name="Demo Bills", status="PENDING" if ("POST", "11111111111/register") not in [a[:2] for a in asked] else "CONNECTED"))
+            if path in ("22222222222/subscribed_apps", "11111111111/register"):
+                return httpx.Response(200, json=dict(success=True))
+            if path == "11111111111/messages":
+                return httpx.Response(200, json=dict(messages=[dict(id="wamid.out")]))
+            if path in pictures:
+                return httpx.Response(200, json=dict(url=f"https://lookaside.fbsbx.com/{path}"))
+            return httpx.Response(404, json=dict(error=dict(code=100)))
+        def fetch(url, extra=None):
+            self.assertEqual(extra, {"Authorization": "Bearer " + token})
+            return pictures[url.rsplit("/", 1)[1]]
+        details = dict(phone_id="11111111111", account_id="22222222222", token=token, secret=secret)
+        provider = TestClient(field_app)
+        def deliver(*messages, to="11111111111", key=secret, contacts=()):
+            body = json.dumps(dict(object="whatsapp_business_account", entry=[dict(id="22222222222", changes=[dict(field="messages", value=dict(
+                messaging_product="whatsapp", metadata=dict(phone_number_id=to), contacts=list(contacts), messages=list(messages)))])])).encode()
+            return provider.post("/meta", content=body, headers={"X-Hub-Signature-256": "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()}).status_code
+        def photo(n, sender=number, **more):
+            return dict(dict(id=f"wamid.{n}", timestamp="1774386600", type="image", image=dict(id=n, mime_type="image/jpeg", caption="QR"), **{"from": sender} if sender else {}), **more)
+        def jobs(who=sid):
+            return [j for j in self.ok(self.acct.get("/api/whatsapp-inbox"))["jobs"] if j["supervisor"] == who]
+        def until(test):
+            for _ in range(80):
+                if test():
+                    return
+                time.sleep(.1)
+            self.fail("Not finished: " + json.dumps(jobs() + jobs(other)))
+        post = lambda who, data: who.post("/api/whatsapp-inbox/meta", json=data)
+        try:
+            with patch.object(fw, "client", side_effect=lambda: real(transport=httpx.MockTransport(meta))), patch.object(wa, "fetch", side_effect=fetch):
+                self.assertEqual(deliver(photo("m1")), 503, "Nothing is taken before it is set up")
+                self.assertEqual(post(self.acct, details).status_code, 400, "Only a Signatory")
+                bad.append(1)
+                self.assertIn("did not accept", post(self.sig, details).json()["detail"])
+                bad.clear()
+                self.assertFalse(self.ok(self.sig.get("/api/whatsapp-inbox"))["meta"]["on"], "Refused details are not kept")
+                self.assertEqual(self.ok(post(self.sig, details))["status"], "PENDING")
+                self.assertEqual(self.ok(post(self.sig, dict(pin="123456")))["status"], "CONNECTED")
+                self.assertEqual(post(self.sig, dict(pin="12")).status_code, 400)
+                box = self.ok(self.sig.get("/api/whatsapp-inbox"))
+                self.assertNotIn(token, json.dumps(box)); self.assertNotIn(secret, json.dumps(box))
+                self.assertNotIn("verify", self.ok(self.acct.get("/api/whatsapp-inbox"))["meta"])
+                # Meta checks the address.
+                ask = {"hub.mode": "subscribe", "hub.challenge": "12345", "hub.verify_token": box["meta"]["verify"]}
+                self.assertEqual(provider.get("/meta", params=ask).text, "12345")
+                self.assertEqual(provider.get("/meta", params=dict(ask, **{"hub.verify_token": "wrong"})).status_code, 403)
+                self.assertTrue(self.ok(self.sig.get("/api/whatsapp-inbox"))["meta"]["checked"])
+                self.ok(post(self.sig, dict(replies=True)))
+                # Wrong signature, another number, and odd messages.
+                self.assertEqual(deliver(photo("m1"), key="cd" * 16), 403)
+                self.assertEqual(deliver(photo("m1"), to="33333333333"), 200)
+                self.assertEqual(jobs(), [])
+                # The same delivery twice is one record, and one odd message does not stop the next.
+                for _ in range(2):
+                    self.assertEqual(deliver(dict(id="wamid.odd", type="image"), photo("m1", from_user_id="IN.700")), 200)
+                until(lambda: jobs() and jobs()[0]["replied"])
+                self.assertEqual([(j["kind"], j["state"], j["replied"]) for j in jobs()], [("qr", "Received", "Sent")])
+                self.assertEqual(self.ok(phone_page.get(path + "home"))["qrs"][0]["date"], "2026-03-25")
+                self.assertEqual([a[2] for a in asked if a[1].endswith("/messages")], [dict(messaging_product="whatsapp", recipient_type="individual", to="+" + number,
+                    context=dict(message_id="wamid.m1"), type="text", text=dict(body=wa.reply_words("qr", "Received", "")))])
+                # The access token ends: the photo waits, Accounts are told, and a new token brings it in.
+                bad.append(1)
+                self.assertEqual(deliver(photo("m2", None, from_user_id="IN.700")), 200)
+                until(lambda: self.ok(self.acct.get("/api/whatsapp-inbox"))["meta"]["problem"])
+                until(lambda: jobs()[0]["state"] == "Waiting" and "Trying again" in jobs()[0]["result"])
+                bad.clear()
+                self.ok(post(self.sig, dict(token=token)))
+                until(lambda: jobs()[0]["replied"])
+                self.assertEqual((len(jobs()), jobs()[0]["state"]), (2, "Received"), "The hidden number is still the same person")
+                self.assertEqual(self.ok(self.acct.get("/api/whatsapp-inbox"))["meta"]["problem"], "")
+                # Someone whose number was never seen: shown to Accounts, linked, then known when the number appears.
+                self.assertEqual(deliver(photo("m3", None, from_user_id=hidden), contacts=[dict(user_id=hidden, profile=dict(name="Hidden Person"))]), 200)
+                self.assertIn((hidden, "Hidden Person"), [(u["phone"], u["name"]) for u in self.ok(self.acct.get("/api/whatsapp-inbox"))["unknown"]])
+                self.ok(self.acct.post(f"/api/supervisor-links/interakt/{other}", json=dict(phone=hidden)))
+                self.assertEqual(deliver(photo("m3", None, id="wamid.m3b", from_user_id=hidden)), 200)
+                until(lambda: jobs(other) and jobs(other)[0]["replied"])
+                self.assertEqual([a[2]["recipient"] for a in asked if a[1].endswith("/messages") and "recipient" in a[2]], [hidden])
+                self.assertEqual(deliver(dict(id="wamid.t", timestamp="1774386600", type="text", text=dict(body="hello"), from_user_id=hidden, **{"from": "919999000062"})), 200)
+                with connect() as db:
+                    self.assertEqual(wa.sender(db, "919999000062"), other)
+        finally:
+            self.ok(post(self.sig, dict(stop=True)))
+        self.assertEqual(deliver(photo("m1")), 503)
 
     def test_whatsapp_reply_is_one_short_message(self):
         import field_interakt as wa

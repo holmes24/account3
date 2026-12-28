@@ -190,7 +190,8 @@ def photo_records(sheet):
     for i, w in enumerate(sheet["workers"], 1):
         plates = sum(map(int, w["days"].values()))
         if not w["agrees"]:
-            warnings.append(f"{w['name']}: the days add up to {plates}" + (f" but the sheet says {w['total']}" if w["total"] and int(w["total"]) != plates else "") + ". Check this row with the photo.")
+            fixed = " One count was corrected to match that total." if w.get("corrected") else ""
+            warnings.append(f"{w['name']}: the days add up to {plates}" + (f" but the sheet says {w['total']}" if w["total"] and int(w["total"]) != plates else "") + "." + fixed + " Check this row with the photo.")
         records.append(dict(key=str(i), identity=w["name"], ulb=sheet["ulb"], period=f"{ddmm(sheet['start'])} to {ddmm(sheet['end'])}", persons="", reference="", references=[],
                             daily=[dict(dict.fromkeys("hsldm", ""), date=d, total=n) for d, n in w["days"].items()],
                             counts=dict.fromkeys("hsldm"), total_plates=str(plates), source_rows=["Photo"]))

@@ -237,6 +237,11 @@ def build_router(user):
         with transaction() as db:
             return wc.create_claims(db, u, cid, p)
 
+    @r.get("/wage-comparisons/{cid}/report")
+    def wc_report(cid: int, paid_from: str = "", u=Depends(user)):
+        with connect() as db:
+            return _file(*wc.report(db, u, cid, paid_from))
+
     @r.get("/wage-comparisons/{cid}/xlsx")
     def wc_xlsx(cid: int, u=Depends(user)):
         with connect() as db:
@@ -742,6 +747,11 @@ def build_router(user):
         with transaction() as db:
             raw = bd.period_sheet(db, u, start, end, wage_type, paid_from, remark, rows != "all")
         return _file(raw, f"Bank-payments-{start}-to-{end}.xlsx")
+
+    @r.get("/wage-reports/{kind}")
+    def period_wage_report(kind: str, start: str, end: str, paid_from: str = "", remark: str = "", rows: str = "all", u=Depends(user)):
+        with transaction() as db:
+            return _file(*bd.period_sheet(db, u, start, end, "", paid_from, remark, rows != "all", "fe" if kind == "fe" else "regular"))
 
     # ---------------- Wage payments (marking approved wages paid) ----------------
     import wage_payments as wp

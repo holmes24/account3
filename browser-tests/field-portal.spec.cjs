@@ -89,6 +89,10 @@ test('Accounts can import an offline WhatsApp QR and receive it as pending',asyn
  const box=page.getByRole('dialog',{name:'WhatsApp'}).or(page.locator('.modal').filter({hasText:'company WhatsApp number'})).first();
  await expect(box).toContainText('Not connected yet');
  await box.getByRole('tab',{name:'Connection'}).click();
+ // Meta comes first; the check button waits for all four details. Interakt has its own steps.
+ await expect(box).toContainText('Connect a number straight to Meta');
+ await expect(box.getByRole('button',{name:'Check and save'})).toBeDisabled();
+ await box.getByRole('button',{name:'Interakt',exact:true}).click();
  await box.getByLabel('Interakt secret key').fill('browser-test-secret');
  await box.getByRole('button',{name:'Save secret key'}).click();
  await expect(box).toContainText('Secret key saved');

@@ -20,7 +20,7 @@ from database import now
 
 ROOT = Path(__file__).resolve().parent
 SIZES = (960, 1200)  # The quick one first.
-WAIT = 120  # Seconds for one photo. A stuck reader is stopped and Tesseract is used.
+WAIT = 240  # Seconds for one photo. A stuck reader is stopped and Tesseract is used.
 REST = 900  # An unused reader is closed after this long, to free its memory.
 _lock = threading.Lock()
 _worker = None
@@ -102,6 +102,22 @@ def blocks(im, once=lambda found: False):
             if once(passes[0]):
                 break
         return passes
+
+
+def one_size(im, size):
+    """The text blocks of a photo from one reading."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "photo.png"
+        im.convert("RGB").save(path, compress_level=1)
+        return _ask(dict(path=str(path), sizes=[size]))[0]
+
+
+def table(im, columns):
+    """The words in each column of a ruled sheet, after the photo was made straight, or None when it has another number of columns."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "photo.png"
+        im.convert("L").save(path, compress_level=1)
+        return _ask(dict(path=str(path), columns=columns))
 
 
 # --- From blocks to lines -------------------------------------------------------------------------------------------
@@ -322,7 +338,8 @@ def _grid(found, start, end):
 
 def form(im, start, end):
     """Same result as sheet_reader.read(), or None when the photo is not this kind of sheet."""
-    return _form(blocks(im), start, end)
+    import table_sheets
+    return table_sheets.expense(table(im, len(_HEADS) + 2), start, end, _HEADS) or _form(blocks(im), start, end)
 
 
 def _form(passes, start, end):
@@ -354,7 +371,13 @@ def _form(passes, start, end):
 
 def wage(im, start="", end=""):
     """dict(ulb, start, end, workers=[{name, days={date: plates}, total, agrees}]) or None when it is another kind of sheet."""
-    return _wage(blocks(im), start, end)
+    import table_sheets
+    ruled = table(im, 9)
+    if not ruled:
+        return _wage(blocks(im), start, end)
+    whole = one_size(im, SIZES[-1])
+    plates = next((m[1].replace(",", "") for x in whole if (m := re.search(r"(?i)total\s*plates\D*(\d{1,2},\d{3}|\d{1,5})", x["text"].translate(DIGITS)))), "")
+    return table_sheets.wage(ruled, start, end, plates) or _wage(blocks(im), start, end)
 
 
 def _week(b):

@@ -6,7 +6,7 @@ import {DataTable,useLoad,ErrorText,Busy,L,Note,Reload,Section,stamp} from './wo
 /* Photos and sheets that supervisors send on WhatsApp: what came, who sent it, and what it was filed as. */
 const KIND:any={bill:'Bill',qr:'Payment QR',wage:'Wage sheet',expense:'Expense sheet'};
 const kinds=Object.entries(KIND) as [string,string][];
-const phoneText=(v:string)=>v?'+'+v.slice(0,-10)+' '+v.slice(-10,-5)+' '+v.slice(-5):'';
+const phoneText=(v:string)=>/^[A-Z]{2}\./.test(v||'')?'Number hidden by WhatsApp':v?'+'+v.slice(0,-10)+' '+v.slice(-10,-5)+' '+v.slice(-5):'';
 
 export function WhatsAppInbox({close,changed}:any){
  const [d,err,load]=useLoad<any>('whatsapp-inbox',[]);
@@ -18,7 +18,8 @@ export function WhatsAppInbox({close,changed}:any){
   <div className="pad">
    <ErrorText e={err}/>
    {d&&<>
-    {d.attendance&&!d.attendance.problem?<Note kind="good"><b>Reading from attendance.</b> Photos from linked numbers appear here within about a minute.{d.last?` Last one ${stamp(d.last)}.`:''}</Note>:d.connected&&d.address?<Note kind="good"><b>Set up.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
+    {d.meta.problem?<Note kind="warn"><b>Photos are waiting at Meta.</b> {d.meta.problem}</Note>:d.meta.on&&d.address?<Note kind="good"><b>Connected to Meta.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
+     :d.attendance&&!d.attendance.problem?<Note kind="good"><b>Reading from attendance.</b> Photos from linked numbers appear here within about a minute.{d.last?` Last one ${stamp(d.last)}.`:''}</Note>:d.connected&&d.address?<Note kind="good"><b>Set up.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
      :<Note kind="warn"><b>Not connected yet.</b> Photos do not come by themselves until the company WhatsApp number is connected. You can still add a photo saved from WhatsApp by hand, and it is filed the same way.</Note>}
     <div className="row gap wrap"><div className="row gap wrap" role="tablist">{[['messages','Messages'],['numbers','Supervisor numbers'+(missing?` · ${missing} not linked`:'')],...(d.can_set?[['setup','Connection']]:[])].map(([k,text])=>
      <button key={k} role="tab" aria-selected={tab===k} className={tab===k?'primary small':'soft small'} onClick={()=>T(k)}>{text}</button>)}</div><Reload load={load}/></div>
@@ -36,7 +37,7 @@ export function WhatsAppInbox({close,changed}:any){
       {key:'go',label:'',render:(j:any)=>j.can_move?<button className="soft small" onClick={()=>Move(j)}>Change</button>:null}]}/>
     </Section>}
     {tab==='numbers'&&<Numbers people={d.people} done={done}/>}
-    {tab==='setup'&&<><FromAttendance d={d} done={done}/><Setup d={d} done={done}/></>}
+    {tab==='setup'&&<Connection d={d} done={done}/>}
    </>}
    {move&&<MoveForm job={move} close={()=>Move(null)} done={async(t:string)=>{Move(null);await done(t)}}/>}
   </div>
@@ -84,6 +85,40 @@ function MoveForm({job,close,done}:any){
  </div></Modal>;
 }
 
+/* Three ways for messages to come in. Only the chosen one's steps are shown. */
+function Connection({d,done}:any){
+ const ways=[['meta','Meta direct',d.meta.on],['interakt','Interakt',d.connected],['attendance','Attendance website',!!d.attendance]] as [string,string,boolean][];
+ const [way,W]=useState(ways.find(w=>w[2])?.[0]||'meta');
+ return <><div className="wa-ways" role="group" aria-label="How messages come in">{ways.map(([k,name,on])=><button key={k} aria-pressed={way===k} className={way===k?'primary':'soft'} onClick={()=>W(k)}>{name}{on&&<span className="pill good">On</span>}</button>)}</div>
+  {way==='meta'?<MetaSetup d={d} done={done}/>:way==='interakt'?<Setup d={d} done={done}/>:<FromAttendance d={d} done={done}/>}</>;
+}
+
+function MetaSetup({d,done}:any){
+ const m=d.meta,ready=d.address?.startsWith('https://');
+ const [f,F]=useState<any>({}),[pin,P]=useState('');
+ const field=(k:string,label:string,secret=false)=><L label={label}><input type={secret?'password':'text'} inputMode={secret?undefined:'numeric'} autoComplete={secret?'new-password':'off'} value={f[k]??(secret?'':m[k]||'')} onChange={e=>F({...f,[k]:e.target.value})} placeholder={secret&&m.on?'Saved. Type to replace':'Copy from Meta'}/></L>;
+ const full=(k:string)=>!!String(f[k]??m[k]??'').trim();
+ return <Section title="Connect a number straight to Meta" sub="No monthly fee. Done once. Use a new number only for bills and sheets, never the attendance number.">
+  {m.on&&<Note kind={m.problem?'warn':'good'}><b>{m.name||'WhatsApp number'} {m.number}</b> is saved. {m.checked?`Meta checked the web address ${stamp(m.checked)}.`:'Meta has not checked the web address yet. Do step 2.'}</Note>}
+  <ol className="wa-steps">
+   <li><b>Open Meta.</b> Sign in at <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>, press Create App and choose “Connect with customers through WhatsApp”. Add the new number there. Meta also gives a free test number to try first.</li>
+   <li><b>Web address.</b> {ready?<>In the app at Meta, open WhatsApp, Configuration. Fill in these two, then press Subscribe beside “messages”.
+     <dl className="wa-copy"><dt>Callback URL</dt><dd><code>{d.address}/meta</code></dd><dt>Verify token</dt><dd><code>{m.verify}</code></dd></dl></>:'Run “Start supervisor links” in the FieldLedger folder first. The address to use will then show here.'}</li>
+   <li><b>Details from Meta.</b> The two IDs are under WhatsApp, API Setup. The App secret is under App settings, Basic. Make the access token under Business settings, System users, with the longest time Meta offers, and tick whatsapp_business_messaging and whatsapp_business_management.
+    <div className="row gap wrap">{field('phone_id','Phone number ID')}{field('account_id','WhatsApp Business account ID')}{field('secret','App secret',true)}{field('token','Access token',true)}
+    <Busy label="Check and save" disabled={!full('phone_id')||!full('account_id')||!m.on&&!(full('secret')&&full('token'))} run={async()=>{const r=await api('whatsapp-inbox/meta',f);F({});await done(`Meta accepted the details. Number: ${r.name} ${r.number}.`)}}/></div></li>
+   {m.on&&m.status!=='CONNECTED'&&<li><b>Switch the number on.</b> Choose a 6-digit PIN and keep it safe. Meta asks for it if the number is ever moved.
+    <div className="row gap wrap"><L label="6-digit PIN"><input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={pin} onChange={e=>P(e.target.value)}/></L>
+    <Busy label="Switch on" disabled={!/^\d{6}$/.test(pin)} confirm={`Switch on ${m.number} for FieldLedger? If another company or app uses this number now, it will stop getting its messages.`} run={async()=>{const r=await api('whatsapp-inbox/meta',{pin});P('');await done(r.status==='CONNECTED'?'The number is on.':'Meta accepted the PIN. The number can take a few minutes to start.')}}/></div></li>}
+   {m.on&&<li><b>Replies (optional).</b> {m.replies?'On. Each supervisor gets a short reply in Hindi and English when a photo arrives.':'Off. Turn on to send “Bill received” in Hindi and English after each photo.'} Meta gives 1,000 free replies a month, then charges for each one.
+    <div className="row gap wrap"><Busy cls={m.replies?'textbtn small':'soft'} label={m.replies?'Turn off replies':'Turn on replies'} run={async()=>{await api('whatsapp-inbox/meta',{replies:!m.replies});await done(m.replies?'Replies are off.':'Replies are on.')}}/></div></li>}
+   <li><b>Make the app live.</b> Publish the app at Meta. Before that, Meta may hold back some messages.</li>
+   <li><b>Numbers.</b> Link each supervisor's number under Supervisor numbers, then send one photo to check.</li>
+  </ol>
+  {m.on&&<Busy cls="textbtn small" label="Disconnect from Meta" confirm="Photos sent to this number will no longer come to FieldLedger. Continue?" run={async()=>{await api('whatsapp-inbox/meta',{stop:true});await done('Disconnected from Meta.')}}/>}
+ </Section>;
+}
+
 /* Interakt keeps sending to the attendance app; FieldLedger looks at that app's photo list and takes the linked supervisors' photos. */
 function FromAttendance({d,done}:any){
  const [address,A]=useState('https://'),[login,N]=useState(''),[password,P]=useState('');
@@ -104,7 +139,7 @@ function Setup({d,done}:any){
  const [secret,S]=useState(''),[key,K]=useState(''),[other,O]=useState('');
  const p=d.passing;
  const ready=d.address?.startsWith('https://');
- return <Section title="Connect the company WhatsApp number" sub="Done once, with your Interakt account. A number only for bills and sheets is best. If the attendance app uses the same number, fill in step 1 first.">
+ return <Section title="Connect through Interakt" sub="Done once, with your Interakt account. A number only for bills and sheets is best. If the attendance app uses the same number, fill in step 1 first.">
   <ol className="wa-steps">
    <li><b>Same number as another app?</b> {p?<>On. Messages from numbers that are not linked here go to <code>{p.url}</code>. Passed on: {p.passed}{p.last?`, last ${stamp(p.last)}`:''}.</>:'If Interakt already has a webhook address, for example for attendance, copy it here before you change anything in Interakt. Messages from people who are not linked here will still reach that app. This computer must stay on.'}
     {p?.failed>0&&<Note kind="warn"><b>{p.failed} message{p.failed===1?' was':'s were'} not passed on.</b> Last: {p.problem}</Note>}

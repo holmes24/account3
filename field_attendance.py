@@ -102,7 +102,7 @@ def look():
     """One look at the website. Each photo keeps the number Interakt gave it, so it is taken only once."""
     with connect() as db:
         setup = state(db)
-        linked = {r["phone"][-10:]: r["phone"] for r in db.execute("SELECT phone FROM fs_interakt_sender")}
+        linked = {r["phone"][-10:]: r["phone"] for r in db.execute("SELECT phone FROM fs_interakt_sender WHERE phone NOT LIKE '%.%'")}
     if not setup or not PASS_FILE.is_file():
         return dict(found=0)
     found, problem, seen = 0, "", dict(day=fl.today().isoformat(), listed=0, last="", registered=[], anyone="")
