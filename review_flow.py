@@ -951,9 +951,9 @@ def advance_form(db, u, aid):
     if qr:
         body = ("<h2>Daily QR payment record</h2><p class=sub>The supervisor fills one row for every QR payment made from this advance, "
                 "and returns this form with the expense sheet.</p><table class=log><thead><tr><th>Date</th><th>Paid to (shop / auto / person)</th>"
-                "<th>For what</th><th>QR / UPI transaction ID</th><th>Amount ₹</th></tr></thead><tbody>"
-                + "<tr><td></td><td></td><td></td><td></td><td></td></tr>" * 15 + "</tbody><tfoot><tr><td colspan=4>Total spent by QR</td><td></td></tr>"
-                "<tr><td colspan=4>Balance returned / to adjust</td><td></td></tr></tfoot></table>")
+                "<th>For what</th><th>Amount ₹</th></tr></thead><tbody>"
+                + "<tr><td></td><td></td><td></td><td></td></tr>" * 15 + "</tbody><tfoot><tr><td colspan=3>Total spent by QR</td><td></td></tr>"
+                "<tr><td colspan=3>Balance returned / to adjust</td><td></td></tr></tfoot></table>")
     else:
         body = ("<h2>Items / services the advance is for</h2><table class=log><thead><tr><th>Item or service</th><th>Quantity</th><th>Approx. amount ₹</th></tr></thead><tbody>"
                 + "<tr><td></td><td></td><td></td></tr>" * 6 + "</tbody></table><p class=sub>The expense sheet with bills is due within 7 days of the advance.</p>")

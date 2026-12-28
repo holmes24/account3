@@ -109,7 +109,7 @@ def list_xlsx(db, u, start):
 
 
 BANK_HEAD = ["Sr.No.", "Staff name", "ULB / place", "Co-ordinator", "Account holder name", "Account number", "IFSC", "Bank name", "Amount", "Narration",
-             "Paid from", "UTR / reference", "Paid on"]
+             "Paid from", "Paid on"]
 
 
 def bank_xlsx(db, u, start, paid_from=""):
@@ -126,7 +126,7 @@ def bank_xlsx(db, u, start, paid_from=""):
     s = book.active
     s.title = "Bank payment"
     s["A1"], s["A2"] = "WEEKLY FOODING ADVANCE - BANK PAYMENT SHEET", f"{span(w['week_start'], w['week_end'])} - {people(len(items))}"
-    s["A3"] = "Pay these at the bank, then record the UTR in FieldLedger: Fooding, Weekly list, Record payment."
+    s["A3"] = "Pay these at the bank, then record the payment in FieldLedger: Fooding, Weekly list, Record payment."
     s["A1"].font = Font(bold=True, size=14)
     s.append([])
     s.append(BANK_HEAD)
@@ -138,12 +138,12 @@ def bank_xlsx(db, u, start, paid_from=""):
     for n, x in enumerate(items, 1):
         ok = has_bank(x)
         s.append([n, _safe(x["name"]), _safe(x["ulb"]), _safe(x["pcs_name"]), *([_safe(x["holder"]), x["account_no"], x["ifsc"], _safe(x["bank"])] if ok else ["BANK DETAILS MISSING", "", "", ""]),
-                  _num(x["payable"]), _safe(merged("WEEKLY FOODING ADVANCE", x["name"], x["ulb"], f"{_short(x['week_start'])} TO {_short(x['week_end'])}")), _safe(clean(paid_from, 60)), "", ""])
+                  _num(x["payable"]), _safe(merged("WEEKLY FOODING ADVANCE", x["name"], x["ulb"], f"{_short(x['week_start'])} TO {_short(x['week_end'])}")), _safe(clean(paid_from, 60)), ""])
         r = s.max_row
         s.cell(r, 6).number_format = "@"
         for c in s[r]:
             c.border = line
-            if c.column in (12, 13):
+            if c.column == 12:
                 c.fill = yellow
             if not ok and c.column in (5, 6, 7, 8):
                 c.fill = red
@@ -153,7 +153,7 @@ def bank_xlsx(db, u, start, paid_from=""):
         c.font = Font(bold=True)
     s.append([])
     s.append(["", "Checked by: Account Dept.", "", "", "Authorised Signature"])
-    for i, width in enumerate([7, 28, 18, 22, 28, 22, 14, 24, 11, 70, 16, 22, 12], 1):
+    for i, width in enumerate([7, 28, 18, 22, 28, 22, 14, 24, 11, 70, 16, 12], 1):
         s.column_dimensions[get_column_letter(i)].width = width
     s.freeze_panes = "C6"
     audit(db, u["id"], "Downloaded fooding bank sheet", "fooding_week", None, f"{span(w['week_start'], w['week_end'])}: {people(len(items))}, {inr(total)}")

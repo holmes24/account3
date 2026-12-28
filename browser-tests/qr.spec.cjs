@@ -110,13 +110,12 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.getByRole('button',{name:/View QR #/}).click();
   await expect(page.getByRole('dialog').locator('img')).toBeVisible();
   await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
-  await page.getByLabel(/^Reference for QR/).fill('TEST-UTR-30');
   await page.getByLabel(/^Paid for QR/).fill('30');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Confirm selected (1)'}).click();
   await expect(page.getByText(/1 awaiting allocation/)).toContainText('₹30 confirmed');
   await page.getByRole('button',{name:'Confirmed 1',exact:true}).click();
-  await expect(page.getByText('TEST-UTR-30',{exact:true})).toBeVisible();
+  await expect(page.getByText('UTR')).toHaveCount(0);
   await expect(page.getByRole('button',{name:/Confirm selected/})).toHaveCount(0);
   await expect(page.getByText('All supervisors · 1 confirmed · ₹30')).toBeVisible();
   async function pending(date){
@@ -139,7 +138,7 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.getByLabel('Amount paid for QR '+direct).fill('abc');
   await expect(page.getByRole('button',{name:'Add QR '+direct})).toBeDisabled();
   await page.getByLabel('Amount paid for QR '+direct).fill('5');
-  await page.getByRole('button',{name:'Add UTR or split QR '+direct}).click();
+  await page.getByRole('button',{name:'Split QR '+direct}).click();
   await page.getByLabel('UPI ID or bank for QR '+direct).fill('Test Bank');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/^QR #\d+ added$/)).toHaveCount(2);

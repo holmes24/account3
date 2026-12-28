@@ -5,10 +5,10 @@ import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,Upload} from 'lucide-react
 import {api,sum,PAYERS} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
-import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
+import {PAY_MODES} from './supervisor-settlement';
 
 /* Approval and payment of field supervisor expense sheets: the same steps as wages
-   (send for approval → Signatory approves → choose bank account → bank payment sheet → mark paid with UTR). */
+   (send for approval → Signatory approves → choose bank account → bank payment sheet → mark paid). */
 
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 export const STATE_TONE:any={'Draft':'grey','Waiting for approval':'amber','Unpaid':'blue','Part paid':'amber','Paid':'good','Rejected':'red'};
@@ -81,7 +81,7 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
   </div>}
   {s.bills_awaited>0&&<Note kind="warn">{s.bills_awaited} line{s.bills_awaited===1?' is':'s are'} waiting for a bill. Paying is allowed; file the bill when it comes (Bill photos, or “Bill received” on the line). To keep the money back until then, use “Hold an amount” in Settlement.</Note>}
   {p.payments.length>0&&<div className="dt-wrap"><table className="dt"><thead><tr><th>Paid on</th><th>How paid</th><th>Paid to</th><th>Paid from</th><th className="num">Amount</th><th>Recorded by</th><th></th></tr></thead><tbody>
-   {p.payments.map((x:any)=><tr key={x.id} className={x.reversed?'muted':''}><td>{ddmmyyyy(x.paid_on)}</td><td>{x.mode||'Bank transfer'}{x.utr&&<small><b>{x.utr}</b></small>}</td><td>{x.holder}{x.account_no?<small>····{String(x.account_no).slice(-4)} · {x.bank||x.ifsc}</small>:x.paid_to&&x.paid_to!==x.holder?<small>{x.paid_to}</small>:null}</td><td>{x.paid_from||'—'}</td><td className="num">{x.reversed?<s>{inr(x.amount)}</s>:inr(x.amount)}</td>
+   {p.payments.map((x:any)=><tr key={x.id} className={x.reversed?'muted':''}><td>{ddmmyyyy(x.paid_on)}</td><td>{x.mode||'Bank transfer'}</td><td>{x.holder}{x.account_no?<small>····{String(x.account_no).slice(-4)} · {x.bank||x.ifsc}</small>:x.paid_to&&x.paid_to!==x.holder?<small>{x.paid_to}</small>:null}</td><td>{x.paid_from||'—'}</td><td className="num">{x.reversed?<s>{inr(x.amount)}</s>:inr(x.amount)}</td>
     <td>{x.author_name}<small>{stamp(x.created)}{x.source==='Sheet upload'?' · from uploaded sheet':''}</small></td>
     <td>{x.reversed?<span className="pill grey" title={x.reverse_reason}>Cancelled: {x.reverse_reason}</span>:canPay&&<button className="textbtn small" onClick={async()=>{try{if(await cancelPayment(x.id,s.name,x.amount)){M('Payment cancelled.');changed()}}catch(e:any){E(e.message)}}}><Undo2 size={12}/>Cancel payment</button>}</td></tr>)}
   </tbody></table></div>}
@@ -109,7 +109,7 @@ export function PaySupervisors({user,open}:any){
     <L label="Paid between"><input type="date" value={f.start} onChange={set('start')}/></L>
     <L label="and"><input type="date" value={f.end} onChange={set('end')}/></L>
     <L label="Project Coordinator (PC)"><input list="fs-pay-pcs" value={f.pc} onChange={set('pc')} placeholder="All PCs — type a name"/></L>
-    <L label="Search"><input value={f.search} onChange={set('search')} placeholder="Supervisor, account holder, UTR or ULB"/></L>
+    <L label="Search"><input value={f.search} onChange={set('search')} placeholder="Supervisor, account holder or ULB"/></L>
     <L label="How paid"><select value={f.mode} onChange={set('mode')}><option value="">All</option>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
     <label className="tick"><input type="checkbox" checked={!!f.reversed} onChange={set('reversed')}/>Show cancelled</label>
    </div>
@@ -117,7 +117,7 @@ export function PaySupervisors({user,open}:any){
    {data?.count>0&&<p className="listsum">{data.count} payment{data.count===1?'':'s'}, total <b>{inr(data.total)}</b></p>}
    <ErrorText e={err}/>{msg&&<Note>{msg}</Note>}
    <DataTable rows={data?.items||[]} initialSort="paid_on" onRow={open?(r:any)=>open(r.sheet):undefined} empty="No supervisor paid yet. Do steps 1 and 2 above, or open an approved sheet and mark it paid." cols={[
-    {key:'paid_on',label:'Paid on',date:true},{key:'mode',label:'How paid',render:(r:any)=><>{r.mode||'Bank transfer'}{r.utr&&<small><b>{r.utr}</b></small>}</>},
+    {key:'paid_on',label:'Paid on',date:true},{key:'mode',label:'How paid',render:(r:any)=>r.mode||'Bank transfer'},
     {key:'supervisor_name',label:'Supervisor',render:(r:any)=><><AccountLink id={r.supervisor} name={r.supervisor_name}/><small>{r.ulb||r.supervisor_code}</small></>},
     {key:'holder',label:'Paid to',render:(r:any)=><>{r.holder}{r.account_no&&<small className="block muted">····{String(r.account_no).slice(-4)} · {r.bank||r.ifsc}</small>}</>},
     {key:'amount',label:'Amount',money:true},{key:'paid_from',label:'Paid from'},
@@ -170,7 +170,7 @@ function UploadPaid({done}:any){
   </div>
   {busy&&<p className="muted">Reading the sheet…</p>}<ErrorText e={err}/>
   {preview&&<>
-   <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} supervisor sheet(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}{preview.utr_shared?.length?` One UTR covers several supervisors (bulk transfer): ${preview.utr_shared.join(', ')}.`:''}</Note>
+   <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} supervisor sheet(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}</Note>
    {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Field supervisor'},{key:'period',label:'Expense period'},{key:'amount',label:'Amount paid',render:(r:any)=><>{inr(r.amount)}{r.part&&<small className="warn">Part payment · {inr(Number(r.balance)-Number(r.amount))} still due</small>}</>},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
    {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Field supervisor'},{key:'reason',label:'Why skipped'}]}/></details>}
    <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>

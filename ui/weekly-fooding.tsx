@@ -3,7 +3,7 @@ import {ChevronLeft,ChevronRight,Download,Plus,Upload} from 'lucide-react';
 import {api,Modal,sum,FIN} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
-import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
+import {PAY_MODES} from './supervisor-settlement';
 import {plainText} from './plain';
 
 /* Weekly fooding advance: who gets fooding, the week's list, approvals, leave and payment. */
@@ -71,7 +71,7 @@ export function WeeklyList({user,week,setWeek}:any){
   {key:'gross',label:'Week total',money:true},
   {key:'cuts',label:'Less',num:true,render:(r:any)=><>{Number(r.leave_cut)>0&&<span className="wf-cut">− {inr(r.leave_cut)}<small>Leave: {r.leave_text}</small></span>}{Number(r.other_cut)>0&&<span className="wf-cut">− {inr(r.other_cut)}<small>Other deduction</small></span>}{!Number(r.leave_cut)&&!Number(r.other_cut)&&'—'}</>},
   {key:'payable',label:'Payable',num:true,render:(r:any)=><b>{inr(r.payable)}</b>},
-  {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+TONE[r.status]}>{r.status}</span><small>Coordinator: {r.pcs_name||'not chosen'}{r.decision==='Hold'?', on hold':r.decision?', approved':''}{r.decided_name&&r.decided_name!==r.pcs_name?` (written down by ${r.decided_name})`:''}</small>{[r.cancelled&&r.cancel_note,r.hold&&r.hold_note,r.decision_note].filter(Boolean).map((t:string)=><small key={t}>{t}</small>)}{r.status==='Paid'&&<small>{ddmmyyyy(r.paid_on)}{r.utr?' · '+r.utr:''}</small>}{finance&&r.status==='Approved for payment'&&!r.bank_ok&&<small className="fs-red">Bank account missing</small>}{r.details&&<small>{r.details}</small>}</>},
+  {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+TONE[r.status]}>{r.status}</span><small>Coordinator: {r.pcs_name||'not chosen'}{r.decision==='Hold'?', on hold':r.decision?', approved':''}{r.decided_name&&r.decided_name!==r.pcs_name?` (written down by ${r.decided_name})`:''}</small>{[r.cancelled&&r.cancel_note,r.hold&&r.hold_note,r.decision_note].filter(Boolean).map((t:string)=><small key={t}>{t}</small>)}{r.status==='Paid'&&<small>{ddmmyyyy(r.paid_on)}</small>}{finance&&r.status==='Approved for payment'&&!r.bank_ok&&<small className="fs-red">Bank account missing</small>}{r.details&&<small>{r.details}</small>}</>},
   {key:'go',label:'',render:(r:any)=><span className="row gap wrap">
     {finance&&r.stage==='Draft'&&!r.cancelled&&<button className="soft small" onClick={()=>B({type:'edit',r})}>Change days</button>}
     {finance&&r.stage==='Approved'&&!r.cancelled&&<button className="soft small" onClick={()=>B({type:'leave',r})}>Leave</button>}
@@ -115,14 +115,13 @@ export function WeeklyList({user,week,setWeek}:any){
 
 function PayBox({chosen,close,done}:any){
  const today=iso(new Date());
- const [f,F]=useState({mode:'Bank transfer',paid_on:today,paid_from:localStorage.getItem('fl-paid-from')||'YES BANK',utr:''});
+ const [f,F]=useState({mode:'Bank transfer',paid_on:today,paid_from:localStorage.getItem('fl-paid-from')||'YES BANK'});
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.value});
- return <div className="paybar"><div className="paybar-sum"><b>Record a payment already made: {inr(sum(chosen.map((r:any)=>r.payable)))}</b><small>{chosen.map((r:any)=>r.name).join(', ')}. FieldLedger does not send money.{chosen.length>1?' Use this for one bulk transfer with one reference. Otherwise tick one person at a time.':''}</small></div>
+ return <div className="paybar"><div className="paybar-sum"><b>Record a payment already made: {inr(sum(chosen.map((r:any)=>r.payable)))}</b><small>{chosen.map((r:any)=>r.name).join(', ')}. FieldLedger does not send money.{chosen.length>1?' All ticked people are marked paid on the same date.':''}</small></div>
   <L label="How paid"><select value={f.mode} onChange={set('mode')}>{PAY_MODES.map((m:string)=><option key={m}>{m}</option>)}</select></L>
   <L label="Paid on"><input type="date" max={today} value={f.paid_on} onChange={set('paid_on')}/></L>
   <L label="Paid from"><input value={f.paid_from} onChange={set('paid_from')}/></L>
-  <L label={REF_LABEL[f.mode]||'UTR'}><input value={f.utr} onChange={set('utr')}/></L>
-  <Busy label="Save payment" disabled={!f.utr.trim()&&f.mode!=='Cash'} run={async()=>{const r=await api('weekly-fooding/pay',{...f,items:chosen.map((x:any)=>({id:x.id}))});await done(`Payment saved for ${people(r.count)}: ${inr(r.total)}.`)}}/><button className="textbtn" onClick={close}>Close</button></div>;
+  <Busy label="Save payment" run={async()=>{const r=await api('weekly-fooding/pay',{...f,items:chosen.map((x:any)=>({id:x.id}))});await done(`Payment saved for ${people(r.count)}: ${inr(r.total)}.`)}}/><button className="textbtn" onClick={close}>Close</button></div>;
 }
 
 function EditDays({r,close,done}:any){
@@ -161,7 +160,7 @@ function HistoryBox({r,finance,close,done}:any){
  const [d,err]=useLoad<any>(`weekly-fooding/items/${r.id}/history`,[r.id]);
  const [reason,R]=useState('');
  return <Modal title={`History: ${r.name}`} sub={`Fooding ${weekLabel(r.week_start)}`} onClose={close} wide><div className="pad"><ErrorText e={err}/>
-  {d?.payments.length>0&&<><h3>Payments</h3>{d.payments.map((p:any)=><div key={p.id} className="wf-pay"><b>{inr(p.amount)}</b> {ddmmyyyy(p.paid_on)} · {p.mode}{p.utr?' · '+p.utr:''}{p.paid_from?' · from '+p.paid_from:''} <span className={'pill '+(p.reversed?'red':'good')}>{p.reversed?'Cancelled':'Paid'}</span>
+  {d?.payments.length>0&&<><h3>Payments</h3>{d.payments.map((p:any)=><div key={p.id} className="wf-pay"><b>{inr(p.amount)}</b> {ddmmyyyy(p.paid_on)} · {p.mode}{p.paid_from?' · from '+p.paid_from:''} <span className={'pill '+(p.reversed?'red':'good')}>{p.reversed?'Cancelled':'Paid'}</span>
     {p.reversed?<small>Cancelled by {p.reversed_name}, {stamp(p.reversed)}: {p.reverse_reason}</small>:finance&&<div className="row gap wrap"><input aria-label="Reason for cancelling this payment" value={reason} onChange={e=>R(e.target.value)} placeholder="Reason, for example: returned by the bank"/><Busy cls="soft small" label="Cancel this payment" disabled={reason.trim().length<5} run={async()=>{await api(`weekly-fooding/payments/${p.id}/cancel`,{reason});await done(`Payment to ${r.name} cancelled. It stays in the history.`)}}/></div>}</div>)}</>}
   {d&&<DataTable search={false} rows={d.steps} empty="Nothing has happened to this row yet." cols={[{key:'time',label:'Time',render:(x:any)=>stamp(x.time)},{key:'actor',label:'By'},{key:'event',label:'What'},{key:'detail',label:'Details',render:(x:any)=><span className="wrapcell">{plainText(x.detail)}</span>}]}/>}</div></Modal>;
 }

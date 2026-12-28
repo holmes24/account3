@@ -54,7 +54,7 @@ const CASES=[
  ['Paid straight away, sheet later','“Pay now, bill later” in the same box. It waits like an advance and is taken off the sheet when it comes.'],
  ['Bill comes days after payment','Tick “Bill to come” on the line (or press “Bill to come?” on a sent, approved or paid sheet). When it arrives, upload the photo and choose the expense under “Bill for an expense already entered”. Amounts and payments do not change. “Bills still to come” lists what is missing.'],
  ['Cash','Who paid on the line: “Cash”. Paying the supervisor in cash: “How paid: Cash” when you mark paid; the voucher number is optional.'],
- ['QR / UPI','Company paid the shop by QR: line “Company QR” or Settlement → “Less company QR payment”. Supervisor used their own UPI: “Own QR / UPI”, reimbursed as normal. Paying the supervisor by UPI: “How paid: UPI” with the UPI transaction ID; no bank account needed.'],
+ ['QR / UPI','Company paid the shop by QR: line “Company QR” or Settlement → “Less company QR payment”. Supervisor used their own UPI: “Own QR / UPI”, reimbursed as normal. Paying the supervisor by UPI: “How paid: UPI”; no bank account needed.'],
  ['Part payment','Mark paid with a smaller amount. The sheet shows “Part paid” and what is still due; record the rest later.'],
  ['Deductions','Type the cut in the “Less” box under the amount, with the reason. To keep money back until something is checked, use “Hold an amount” and release it on a later sheet.'],
 ];

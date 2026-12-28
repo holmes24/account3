@@ -93,7 +93,7 @@
 
 | Rule | Source | Behaviour |
 |---|---|---|
-| Every supervisor payment and advance records how it was paid: Bank transfer, UPI, Cash or Cheque. | charan, 5 Dec 2026 | Bank transfer needs the saved bank account and UTR. UPI needs the UPI transaction ID, a cheque its number; cash takes an optional voucher number. Existing payments read as Bank transfer. |
+| Every supervisor payment and advance records how it was paid: Bank transfer, UPI, Cash or Cheque. | charan, 5 Dec 2026 | Bank transfer needs the saved bank account. UTR, UPI transaction ID, cheque and voucher numbers are not used, so no screen or Excel file asks for or shows them (charan, 28 Dec 2026). Numbers recorded earlier stay in the database. Existing payments read as Bank transfer. |
 | An expense paid straight away, before its sheet or bill, is recorded as "Paid before bill". | charan, 5 Dec 2026 | Stored with advances; needs what it was for; taken off the sheet like an advance, or returned. |
 | Advances unsettled 7 days after they were given are overdue. | New-Bank Adv.format.pdf | Shown as overdue in the advances list, the sheet's settlement and the supervisor statement. No automatic salary deduction. |
 | A bill may arrive after the expense is entered, approved or paid. | charan, 5 Dec 2026 | The line is marked "Bill to come" and listed under "Bills still awaited". Filing the bill (photo, "Bill received", or "No bill will come" with a reason) never changes amounts, approval or payments, and is kept in the sheet history. Paying with a bill awaited is allowed; "Hold an amount" keeps money back if wanted. |

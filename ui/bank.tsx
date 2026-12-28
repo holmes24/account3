@@ -6,7 +6,7 @@ import {InDates} from './supervisor-pay';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const sumAmt=(xs:any[])=>xs.reduce((a,x)=>a+Number(x.amount||0),0);
-export function PaidChip({x,undo}:any){return <span className="paidchip"><span className="pill good"><CheckCircle2 size={12}/> Paid</span> <small>{ddmmyyyy(x.paid_on)}{x.utr&&<> · {x.utr}</>}{x.paid_from?' · '+x.paid_from:''}</small>{undo&&<button className="textbtn small" onClick={undo} title="Cancel this payment"><Undo2 size={12}/>Cancel</button>}</span>}
+export function PaidChip({x,undo}:any){return <span className="paidchip"><span className="pill good"><CheckCircle2 size={12}/> Paid</span> <small>{ddmmyyyy(x.paid_on)}{x.paid_from?' · '+x.paid_from:''}</small>{undo&&<button className="textbtn small" onClick={undo} title="Cancel this payment"><Undo2 size={12}/>Cancel</button>}</span>}
 async function undoPayment(id:number,who:string){const reason=window.prompt(`Cancel the payment to ${who}? They will show as unpaid again. Enter the reason (for example: returned by bank, wrong account).`);if(reason===null)return false;await api('wage-payments/'+id+'/reverse',{reason});return true}
 
 const RELATIONS=['Self','Family','Friend','Contractor','Other'];
@@ -236,13 +236,13 @@ export function PaidWages(){
     <L label="Paid between"><input type="date" value={f.start} onChange={set('start')}/></L>
     <L label="and"><input type="date" value={f.end} onChange={set('end')}/></L>
     <L label="Wage type"><select value={f.wage_type} onChange={set('wage_type')}><option value="">All</option><option>Regular wages</option><option>FE wages</option><option>Back-dated plates</option></select></L>
-    <L label="Search"><input value={f.search} onChange={set('search')} placeholder="Worker, account holder, UTR or PC"/></L>
+    <L label="Search"><input value={f.search} onChange={set('search')} placeholder="Worker, account holder or PC"/></L>
     <label className="tick"><input type="checkbox" checked={!!f.reversed} onChange={set('reversed')}/>Show cancelled</label>
    </div>
    {data?.count>0&&<p className="listsum">{data.count} payment{data.count===1?'':'s'}, total <b>{inr(data.total)}</b></p>}
    <ErrorText e={err}/>
    <DataTable rows={data?.items||[]} initialSort="paid_on" empty="No wages paid yet. Do steps 1 and 2 above, or open an approved wage sheet and mark workers paid." cols={[
-    {key:'paid_on',label:'Paid on',render:r=><>{ddmmyyyy(r.paid_on)}{r.utr&&<small className="block muted">{r.utr}</small>}</>},
+    {key:'paid_on',label:'Paid on',render:r=>ddmmyyyy(r.paid_on)},
     {key:'payee_name',label:'Worker',render:r=><>{r.payee_name}<small className="block muted">{r.ulb}</small></>},{key:'holder',label:'Paid to',render:r=><>{r.holder}<small className="block muted">····{String(r.account_no).slice(-4)} · {r.bank||r.ifsc}</small></>},
     {key:'amount',label:'Amount',money:true},{key:'paid_from',label:'Paid from'},
     {key:'period_from',label:'For',render:r=><>{r.backdated?'Back-dated plates':'Wage sheet '+r.comparison}<small className="block muted">{r.backdated?r.ref:`${ddmmyyyy(r.period_from)} – ${ddmmyyyy(r.period_to)}`}{r.pc_name&&' · PC '+r.pc_name}</small></>},
@@ -264,7 +264,7 @@ function ImportPaidSheet({done}:any){
   </div>
   {busy&&<p className="muted">Reading the sheet…</p>}<ErrorText e={err}/>
   {preview&&<>
-   <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} worker(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}{preview.utr_shared?.length?` One UTR covers several workers (bulk transfer): ${preview.utr_shared.join(', ')}.`:''}</Note>
+   <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} worker(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}</Note>
    {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Worker'},{key:'amount',label:'Amount',money:true},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
    {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Worker'},{key:'reason',label:'Why skipped'}]}/></details>}
    <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>

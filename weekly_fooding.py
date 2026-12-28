@@ -609,7 +609,6 @@ def pay(db, u, p):
     require(isinstance(asked, list) and 0 < len(asked) <= 500, "Tick the people who were paid.")
     paid_on, mode, paid_from = _paid_on(p.get("paid_on")), pay_mode(p.get("mode")), clean(p.get("paid_from"), 60)
     utr = reference(mode, p.get("utr"))
-    require(utr or mode == "Cash", f"Enter the {REF_LABEL[mode]} of this payment.")
     owner = reference_owner(db, utr) if utr else ""
     require(not owner, f"{REF_LABEL[mode][0].upper() + REF_LABEL[mode][1:]} {utr} is already recorded for {owner}. Check the reference.")
     batch, total, done, bank = secrets.token_hex(8), Decimal(0), set(), mode == "Bank transfer"

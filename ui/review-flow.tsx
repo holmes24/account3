@@ -296,7 +296,7 @@ export function BackdatedPlates({user}:any){
    <L label="Paid on"><input type="date" max={today} value={paying.paid_on} onChange={x=>P({...paying,paid_on:x.target.value})}/></L>
    <L label="Paid from"><input value={paidFrom} onChange={x=>{PF(x.target.value);localStorage.setItem('fl-paid-from',x.target.value)}}/></L></div>
    <ErrorText e={e}/>
-   <div className="row gap"><button className="primary" onClick={()=>run(`wage-registers/backdated/${paying.id}`,{action:'paid',reference:paying.utr,paid_on:paying.paid_on,paid_from:paidFrom},`Payment saved for ${paying.ref} (${paying.worker}). It now shows as Paid here and in Paid wages.`)}>Save payment</button><button className="textbtn" onClick={()=>{P(null);E('')}}>Cancel</button></div></div></Modal>}
+   <div className="row gap"><button className="primary" onClick={()=>run(`wage-registers/backdated/${paying.id}`,{action:'paid',paid_on:paying.paid_on,paid_from:paidFrom},`Payment saved for ${paying.ref} (${paying.worker}). It now shows as Paid here and in Paid wages.`)}>Save payment</button><button className="textbtn" onClick={()=>{P(null);E('')}}>Cancel</button></div></div></Modal>}
   <ErrorText e={e||err}/>
   {msg&&<Note>{msg}</Note>}
   {fin&&toPay.length>0&&<div className="paybar"><div className="paybar-sum"><b>{toPay.length} approved, not paid yet</b><small>{inr(String(toPay.reduce((a:number,r:any)=>a+Number(r.amount),0)))} to pay{noBank?` · ${noBank} without a bank account`:''}</small></div>
@@ -307,14 +307,14 @@ export function BackdatedPlates({user}:any){
    {key:'work_from',label:'Work dates',render:(r:any)=><><span className="nowrap">{r.work_from===r.work_to?ddmmyyyy(r.work_from):`${ddmmyyyy(r.work_from)} – ${ddmmyyyy(r.work_to)}`}</span><small className="block muted" title={'Added on '+ddmmyyyy(r.added_on)}>{r.days_late} days late: {r.reason}</small></>},
    {key:'plates',label:'Plates',num:true,render:(r:any)=><>{r.plates}<small className="block muted">× {inr(r.rate)}</small></>},{key:'amount',label:'Amount',money:true},{key:'holder',label:'Bank account',render:bankCell},
    {key:'status',label:'Status',render:(r:any)=><><span className={'pill '+(r.status==='Paid'?'good':r.status==='Rejected'?'red':r.status==='Approved'?'amber':'grey')}>{r.status==='Approved'?'Not paid yet':r.status}</span>{r.status==='Paid'&&<small className="block muted">{ddmmyyyy(r.paid_on)}{r.reference&&' · '+r.reference}{r.paid_from?' · '+r.paid_from:''}</small>}{r.decide_note&&<small className="block muted">{r.decide_note}</small>}<span className="row gap" style={{marginTop:6}}>{sign&&r.status==='Waiting for approval'&&<><button className="textbtn small" onClick={()=>run(`wage-registers/backdated/${r.id}`,{action:'approve'})}>Approve</button><button className="textbtn danger small" onClick={()=>{const n=window.prompt('Reason for rejecting');if(n)run(`wage-registers/backdated/${r.id}`,{action:'reject',note:n})}}>Reject</button></>}
-    {fin&&r.status==='Approved'&&(r.beneficiary?<button className="primary small" onClick={()=>P({...r,utr:'',paid_on:today})}>Record payment</button>:<span className="muted small">Pick bank account first</span>)}
+    {fin&&r.status==='Approved'&&(r.beneficiary?<button className="primary small" onClick={()=>P({...r,paid_on:today})}>Record payment</button>:<span className="muted small">Pick bank account first</span>)}
     {fin&&r.status==='Paid'&&<button className="textbtn small" onClick={()=>{const n=window.prompt(`Cancel the payment of ${r.ref}? It will show as approved and unpaid again. Enter the reason (for example: returned by bank).`);if(n)run(`wage-registers/backdated/${r.id}`,{action:'unpay',note:n},`Payment of ${r.ref} cancelled.`)}}>Cancel payment</button>}</span></>}]}/>
   {d&&<p className="muted small">Total (not rejected): <b>{inr(d.total)}</b>. ★ marks accounts saved for this worker before.</p>}
   {fin&&toPay.length>0&&<BackdatedUpload done={(t:string)=>{M(t);load()}}/>}
  </Section>;
 }
 
-/** Upload the filled back-dated plates bank sheet: every row with a UTR is marked paid. */
+/** Upload the filled back-dated plates bank sheet: every row with a payment date is marked paid. */
 function BackdatedUpload({done}:any){
  const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[e,E]=useState(''),[busy,B]=useState(false);
  const paidFrom=localStorage.getItem('fl-paid-from')||'';

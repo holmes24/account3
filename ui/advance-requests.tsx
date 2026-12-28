@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {ChevronRight,Plus} from 'lucide-react';
 import {api,dateStr,Modal,FIN,PAYERS} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,ddmmyyyy,stamp} from './workbench';
-import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
+import {PAY_MODES} from './supervisor-settlement';
 import {ReviewPanel} from './review-flow';
 import {ActionBar,Steps,useReview} from './process';
 import {STAGE} from './hub';
@@ -33,7 +33,7 @@ function Ask({close,saved}:any){
 function Request({id,user,close,changed}:any){
  const [a,err,load]=useLoad<any>('advance-requests/'+id,[id]);
  const review=useReview('advance',id,a?.version),rv=review.d;
- const [amount,A]=useState<string|null>(null),[note,N]=useState(''),[pay,P]=useState<any>({date:dateStr(),mode:'Bank transfer',paid_from:localStorage.getItem('fl-paid-from')||'YES BANK',reference:''});
+ const [amount,A]=useState<string|null>(null),[note,N]=useState(''),[pay,P]=useState<any>({date:dateStr(),mode:'Bank transfer',paid_from:localStorage.getItem('fl-paid-from')||'YES BANK'});
  if(!a)return <Modal title="Advance request" onClose={close}><p className="pad">{err||'Loading…'}</p></Modal>;
  const done=async()=>{A(null);N('');await load();await changed()};
  const act=(action:string,more:any={})=>async()=>{await api(`advance-requests/${id}/action`,{action,version:a.version,note,...more});await done()};
@@ -53,9 +53,8 @@ function Request({id,user,close,changed}:any){
    <L label="How paid"><select value={pay.mode} onChange={x=>P({...pay,mode:x.target.value})}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
    <L label="Paid on"><input type="date" max={dateStr()} value={pay.date} onChange={x=>P({...pay,date:x.target.value})}/></L>
    <L label="Paid from"><input value={pay.paid_from} onChange={x=>P({...pay,paid_from:x.target.value})}/></L>
-   <L label={REF_LABEL[pay.mode]}><input value={pay.reference} onChange={x=>P({...pay,reference:x.target.value})}/></L>
-   <div style={{alignSelf:'end'}}><Busy label={`Mark ${inr(a.amount)} paid`} disabled={pay.mode!=='Cash'&&!pay.reference.trim()} run={act('pay',pay)}/></div></div>}
-  {a.status==='Paid'&&<Note>Paid {ddmmyyyy(a.paid_on)} by {a.paid_mode}{a.paid_ref?', '+a.paid_ref:''}. It is now on “Field supervisor advances” until it is taken off a sheet or returned.</Note>}
+   <div style={{alignSelf:'end'}}><Busy label={`Mark ${inr(a.amount)} paid`} run={act('pay',pay)}/></div></div>}
+  {a.status==='Paid'&&<Note>Paid {ddmmyyyy(a.paid_on)} by {a.paid_mode}. It is now on “Field supervisor advances” until it is taken off a sheet or returned.</Note>}
   {a.status!=='Rejected'&&<ReviewPanel rv={review} user={user} changed={done}/>}
   <details className="mt"><summary className="muted small">History</summary><DataTable search={false} rows={a.history} cols={[{key:'time',label:'Time',render:(r:any)=>stamp(r.time)},{key:'name',label:'By'},{key:'event',label:'What'},{key:'detail',label:'Details'}]}/></details>
   <ActionBar rv={review} user={user} state={a.status} changed={done} unsaved={unsaved} unsavedText="Save the new amount first."

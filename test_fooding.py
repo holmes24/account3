@@ -206,7 +206,6 @@ class WeeklyFooding(Base):
         self.assertTrue(cells["Paid One"][9].startswith("WEEKLY FOODING ADVANCE - PAID ONE - TEST NAGAR - "))
         self.assertEqual(cells["No Bank"][4], "BANK DETAILS MISSING")
         self.refused(self.pay(["No Bank"], "TESTUTR011"), "no bank account")
-        self.refused(self.pay(["Paid One"], ""), "UTR")
         self.ok(self.pay(["Paid One"], "TESTUTR012"))
         self.refused(self.pay(["Paid Two"], "testutr012"), "already recorded for Paid One")
         self.refused(self.pay(["Paid One"], "TESTUTR013"), "already marked paid")
@@ -225,7 +224,8 @@ class WeeklyFooding(Base):
         self.assertEqual(self.week()["Paid One"]["status"], "Approved for payment")
         kept = self.ok(self.acct.get(f"/api/weekly-fooding/items/{one['id']}/history"))["payments"]
         self.assertEqual(kept[0]["reverse_reason"], "Returned by the bank")
-        self.ok(self.pay(["Paid One", "Paid Two"], "TESTUTR012"))
+        self.ok(self.pay(["Paid One"], "TESTUTR012"))
+        self.ok(self.pay(["Paid Two"], ""))  # The UTR is optional.
 
     def test_upload_office_list(self):
         self.person("Known Person")

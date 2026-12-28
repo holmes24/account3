@@ -43,7 +43,7 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 3. Tick people and press **Send to coordinator**. The coordinator signs in, sees only their own people, and approves or holds each one. A hold needs a reason. Accounts get a notice.
 4. The Signatory ticks the people the coordinator approved and presses **Approve for payment**. Holding or cancelling one person never stops the others.
 5. **Excel list to sign** prints the list for signature. **Bank payment sheet** gives the bank file with one narration for each person.
-6. After paying at the bank, tick the people, press **Record payment** and type the UTR. A reference already used is refused. FieldLedger never sends money. A payment written by mistake can be cancelled with a reason and stays in the history.
+6. After paying at the bank, tick the people, press **Record payment**. No UTR is needed. FieldLedger never sends money. A payment written by mistake can be cancelled with a reason and stays in the history.
 7. If someone was on leave in a week already approved, press **Leave** on that week. The amount comes off that person's next list by itself.
 
 **One-person roster** is the older way, one roster for each person.

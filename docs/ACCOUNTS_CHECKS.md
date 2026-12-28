@@ -15,11 +15,11 @@ For a hard-to-read handwritten amount, verify any OCR suggestion against the ima
 ## QR reconciliation
 
 1. Upload the merchant QR. It stays pending until Accounts verifies the external payment.
-2. After payment, record the actual amount and its UTR if available. No money moves through this screen.
+2. After payment, record the actual amount. No money moves through this screen.
 3. On the final sheet, review suggestions for confirmed payments with the same supervisor, ULB, date, available amount and compatible category. Select the suggestion or choose a different line manually. Split partial payments as needed.
 4. Review the final payable amount before saving. A ₹50 claim with ₹40 already entered as company QR leaves ₹10. Match that ₹40 first. Only mark a separate payment if there really were two transfers.
 
-Accounts can verify the transfer in the company payment app and confirm the actual amount in FieldLedger. The UTR is optional. No bank statement is needed.
+Accounts can verify the transfer in the company payment app and confirm the actual amount in FieldLedger. No bank statement is needed.
 
 ## Wages
 

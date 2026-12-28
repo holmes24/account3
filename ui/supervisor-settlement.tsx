@@ -12,7 +12,6 @@ const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+
 const neg=(v:any)=>Number(v)>0?'− '+inr(v):'₹0';
 
 export const PAY_MODES=['Bank transfer','UPI','Cash','Cheque'];
-export const REF_LABEL:any={'Bank transfer':'UTR','UPI':'UPI transaction ID','Cash':'Voucher no. (optional)','Cheque':'Cheque no.'};
 
 /** Record money given to a field supervisor before their sheet: an advance, or an expense paid at once whose bill comes later. */
 export function AdvanceForm({supervisor,name,close,saved,kind='Advance',existing}:any){
@@ -64,7 +63,7 @@ export function Statement({supervisor,close,open,wage,readOnly}:any){
    <h3 className="mt">Expense sheets and payments</h3>
    <div className="dt-wrap"><table className="dt"><thead><tr><th>Period</th><th className="num">Claimed</th><th className="num">Cuts</th><th className="num">Advance taken off</th><th className="num">Other (QR, held, old balance)</th><th className="num">Payable</th><th>Status</th><th>Payments</th></tr></thead><tbody>
     {d.sheets.length?d.sheets.map((x:any)=><tr key={x.id} className={open?'clickable':''} onClick={()=>open&&open(x.id)}><td>{open&&<button className="textbtn" onClick={e=>{e.stopPropagation();open(x.id)}}>Sheet #{x.id}</button>} {ddmmyyyy(x.period_start)} – {ddmmyyyy(x.period_end)}</td><td className="num">{inr(x.total)}</td><td className="num">{Number(x.deductions)>0?'− '+inr(x.deductions):''}</td><td className="num">{Number(x.advance)>0?'− '+inr(x.advance):''}</td><td className="num">{(o=>o>0?'− '+inr(String(o)):o<0?'+ '+inr(String(-o)):'')(Math.round((Number(x.less)-Number(x.deductions)-Number(x.advance))*100)/100)}</td><td className="num"><b><Signed v={x.net_payable} note="supervisor owes"/></b></td>
-     <td>{x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?'Nothing to pay':x.state}{x.state==='Part paid'&&<small>{inr(x.balance)} still to pay</small>}</td><td>{x.pays.map((p:any,i:number)=><small key={i}>{ddmmyyyy(p.paid_on)} · {inr(p.amount)} · {p.mode}{p.utr?' '+p.utr:''}</small>)}</td></tr>)
+     <td>{x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?'Nothing to pay':x.state}{x.state==='Part paid'&&<small>{inr(x.balance)} still to pay</small>}</td><td>{x.pays.map((p:any,i:number)=><small key={i}>{ddmmyyyy(p.paid_on)} · {inr(p.amount)} · {p.mode}</small>)}</td></tr>)
      :<tr><td colSpan={8} className="muted">No expense sheets.</td></tr>}
    </tbody></table></div>
    <AccountRecords d={d} open={open} wage={wage}/>
@@ -116,7 +115,7 @@ export function Settlement({s,id,canWrite,changed,user,team=false,holds=false}:a
     {form?.kind==='qr'&&<div className="fs-inline mt">
      <L label="Date paid"><input type="date" value={form.date} onChange={e=>F({...form,date:e.target.value})}/></L>
      <L label="Amount"><input inputMode="decimal" value={form.amount} onChange={e=>F({...form,amount:e.target.value})} placeholder="e.g. 3000"/></L>
-     <L label="For / reference"><input value={form.reference} onChange={e=>F({...form,reference:e.target.value})} placeholder="e.g. Hotel bill QR"/></L>
+     <L label="What it was for"><input value={form.reference} onChange={e=>F({...form,reference:e.target.value})} placeholder="e.g. Hotel bill QR"/></L>
      <button className="primary small" onClick={()=>run(`supervisor-expenses/${id}/adjust`,form)}>Take off</button><button className="textbtn small" onClick={()=>F(null)}>Cancel</button></div>}
     {form?.kind==='hold'&&<div className="fs-inline mt">
      <L label="Amount to hold back"><input inputMode="decimal" value={form.amount} onChange={e=>F({...form,amount:e.target.value})} placeholder="e.g. 500"/></L>
@@ -174,7 +173,7 @@ export function AdvancesSection({canWrite,supervisors,open}:any){
   <ErrorText e={err}/>
   <DataTable rows={items} cols={[{key:'supervisor_name',label:'Supervisor',render:(r:any)=><><AccountLink id={r.supervisor} name={r.supervisor_name}/><small>{r.supervisor_code} · PC {r.pc_name||'—'}</small></>},
    {key:'date',label:'Given on',render:(r:any)=><>{ddmmyyyy(r.date)}{r.overdue&&<span className="pill red">Overdue</span>}<small>{r.kind==='Paid before bill'?'Paid before bill':r.kind==='Advance for QR payments'?'Advance for QR payments':'Advance for expenses'}{r.mode?' · '+r.mode:''}</small></>},{key:'amount',label:'Amount',money:true},{key:'adjusted',label:'Taken off sheets',money:true},{key:'recovered',label:'Returned',render:(r:any)=>Number(r.recovered)>0?<>{inr(r.recovered)}{(r.returns||[]).map((x:any,i:number)=><small key={i}>{ddmmyyyy(x.date)}{x.mode?' · '+x.mode:''}</small>)}</>:'—',num:true},{key:'outstanding',label:'Still to adjust',money:true},
-   {key:'reference',label:'Reference',render:(r:any)=><>{r.reference||'—'}<small>{[r.paid_from,r.note].filter(Boolean).join(' · ')}</small></>},
+   {key:'note',label:'Paid from and note',render:(r:any)=>[r.paid_from,r.note].filter(Boolean).join(' · ')||'—'},
    {key:'against',label:'Taken off on',render:(r:any)=>r.cancelled?<span className="pill grey">Cancelled: {r.cancel_reason}</span>:(r.against||[]).map((j:any)=><small key={j.sheet}>{inr(j.amount)} on sheet {ddmmyyyy(j.period_start)}–{ddmmyyyy(j.period_end)}</small>)},
    {key:'id',label:'',render:(r:any)=><span className="row gap"><button className="textbtn small" onClick={()=>Stmt(r.supervisor)}>Statement</button><a className="textbtn small" target="_blank" rel="noopener" href={`/api/review/advance/${r.id}/print`}>Print form</a>{canWrite&&!r.cancelled?<span className="row gap">{r.can_edit&&<button className="textbtn small" onClick={()=>Edit(r)}>Edit</button>}{Number(r.outstanding)>0&&<button className="textbtn small" onClick={()=>Ret({adv:r,amount:'',rdate:today(),mode:'Cash',reference:''})}>Money returned</button>}{!Number(r.recovered)&&(r.against||[]).every((j:any)=>j.status==='Draft'||j.status==='Submitted')&&<Busy cls="textbtn danger small" label="Cancel" run={async()=>{const on=(r.against||[]).length?` It is taken off ${(r.against||[]).map((j:any)=>'the sheet '+ddmmyyyy(j.period_start)+'–'+ddmmyyyy(j.period_end)).join(' and ')}; ${inr(r.adjusted)} goes back on ${(r.against||[]).length>1?'those sheets':'that sheet'}.`:'';const reason=window.prompt(`Cancel this ${r.kind==='Paid before bill'?'pay-now':'advance'} entry?${on} Type the reason (for example: entered twice).`);if(!reason)return;await api(`supervisor-expenses/advances/${r.id}/cancel`,{reason});await load()}}/>}</span>:null}</span>}]}
    empty="No advances outstanding."/>
@@ -201,7 +200,7 @@ function AccountRecords({d,open,wage}:any){
    {key:'status',label:'Status'},sheet]],
   ['QR inbox',d.qrs,[
    {key:'expense_date',label:'Date',date:true},{key:'merchant',label:'Merchant',render:(r:any)=><a href={'/api/qr-inbox/'+r.id+'/image'} target="_blank" rel="noreferrer">#{r.id} {r.merchant}</a>},
-   {key:'category',label:'Category'},{key:'reference',label:'Reference'},
+   {key:'category',label:'Category'},
    ...['paid','available'].map(k=>({key:k,label:k==='paid'?'Confirmed':'Unallocated',num:true,render:(r:any)=>r[k]==null?'Pending':inr(r[k])}))]],
   ['Wage submissions',d.wages,[
    {key:'period_start',label:'From',date:true},{key:'period_end',label:'To',date:true},{key:'ulb',label:'ULB'},

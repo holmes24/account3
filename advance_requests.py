@@ -154,7 +154,6 @@ def act(db, u, aid, p):
         import supervisor_settlement as ss
         when, mode = sp._paid_on(p.get("date")), sp.pay_mode(p.get("mode"))
         ref = sp.reference(mode, p.get("reference"))
-        require(ref or mode == "Cash", f"Enter the {sp.REF_LABEL[mode]} of this payment.")
         if ref:
             import weekly_fooding
             owner = weekly_fooding.reference_owner(db, ref) or next((r[0] for r in db.execute(

@@ -90,7 +90,7 @@ export function ReportCenter({s}:any){
   {name==='advance-reconciliation'&&<p className="muted">Dates are the day the advance was given. An advance stays outstanding until the sheet that uses it is approved, or the money is returned.</p>}
   {name==='payment-comparison'&&<p className="muted">These dates compared with the same number of days before them. Without dates: the last 30 days.</p>}
   {name==='open-balances'&&<p className="muted">What is still to pay today on everything approved. Dates are the work dates. Advances are in their own report.</p>}
-  {name==='payment-checks'&&<p className="muted">The same UTR used on more than one payment, for all dates and ULBs. One bulk transfer can rightly have the same UTR on many rows.</p>}
+  {name==='payment-checks'&&<p className="muted">Payments that may be recorded twice, for all dates and ULBs.</p>}
   {name==='recorded-payments'&&<p className="muted">All payments by payment date. Cancelled payments are left out.</p>}
  </Section>
  <ReportResults key={name+'?'+qs} name={name} qs={qs}/></div>

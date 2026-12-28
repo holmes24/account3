@@ -56,12 +56,24 @@ def _paid_on(value):
 
 
 def _payee(db, pid):
-    payee = one(db, "SELECT y.*,l.comparison,l.label,c.status,c.ulb,c.wage_type,c.period_from,c.period_to,"
+    payee = one(db, "SELECT y.*,l.comparison,l.label,c.status,c.ulb,c.app_id,c.wage_type,c.period_from,c.period_to,"
                    "b.name holder,b.account_no,b.ifsc,b.bank,b.archived "
                    "FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line JOIN wage_comparison c ON c.id=l.comparison "
                    "LEFT JOIN beneficiary b ON b.id=y.beneficiary WHERE y.id=?", (pid,))
     require(not payee["claim"], f"Use wage claim FL-{payee['claim']} for this payment.")
     return payee
+
+
+def _check_payee(db, y, paid_on):
+    """Not paid before the work began, and not already paid for the same dates on another sheet of this ULB."""
+    from wage_comparisons import _dates, paid_twice
+    require(paid_on >= y["period_from"], f"The paid date {_ddmm(paid_on)} is before the work began ({_ddmm(y['period_from'])}). Check the date.")
+    r = paid_twice(db, y["ulb"], y["app_id"], y["wage_type"], y["period_from"], y["period_to"], [y], skip=(y["comparison"],), paid_only=True)
+    require(not r, f"{y['name']} is already paid for {_dates(r)} on wage sheet WC-{r['sheet']:05d}." if r else "")
+
+
+def _ddmm(value):
+    return "/".join(reversed(value.split("-")))
 
 
 def mark_paid(db, u, p, source="Manual"):
@@ -85,6 +97,7 @@ def mark_paid(db, u, p, source="Manual"):
         require(not y["hold_note"], f"{who} is on hold: {y['hold_note']}. Release the hold before paying.")
         require(y["beneficiary"] and y["account_no"], f"{who}: add bank details before marking paid.")
         require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), f"{who} is already marked paid.")
+        _check_payee(db, y, paid_on)
         utr = _utr(item.get("utr"))
         clash = db.execute("SELECT w.id,y.name FROM wage_payment w JOIN wage_comparison_payee y ON y.id=w.payee "
                            "WHERE w.utr<>'' AND w.utr=? AND w.reversed IS NULL AND w.batch!=? LIMIT 1", (utr, batch)).fetchone()
@@ -93,7 +106,7 @@ def mark_paid(db, u, p, source="Manual"):
                      utr=utr, paid_from=paid_from, beneficiary=y["beneficiary"], holder=y["holder"] or "", account_no=y["account_no"] or "",
                      ifsc=y["ifsc"] or "", bank=y["bank"] or "", note=note, source=source, author=u["id"], created=now())
         audit(db, u["id"], "Marked wage paid", "wage_comparison", y["comparison"],
-              f"{who} Rs.{y['amount']} paid {paid_on} UTR {utr} to {y['holder']} ····{(y['account_no'] or '')[-4:]}" + (f" from {paid_from}" if paid_from else ""))
+              f"{who} Rs.{y['amount']} paid {paid_on}" + (f" UTR {utr}" if utr else "") + f" to {y['holder']} ····{(y['account_no'] or '')[-4:]}" + (f" from {paid_from}" if paid_from else ""))
         done.append(wid)
     total = sum(Decimal(one(db, "SELECT amount FROM wage_payment WHERE id=?", (w,))["amount"]) for w in done)
     return dict(ids=done, count=len(done), total=str(total))
@@ -125,7 +138,7 @@ def reverse(db, u, wid, p):
     reason = clean(p.get("reason"), 500)
     require(len(reason) >= 5, "Give the reason for undoing this payment (for example, transfer returned by the bank).")
     db.execute("UPDATE wage_payment SET reversed=?,reversed_by=?,reverse_reason=? WHERE id=?", (now(), u["id"], reason, wid))
-    audit(db, u["id"], "Undid wage payment", "wage_comparison", w["comparison"], f"{w['name']} Rs.{w['amount']} UTR {w['utr']}: {reason}")
+    audit(db, u["id"], "Undid wage payment", "wage_comparison", w["comparison"], f"{w['name']} Rs.{w['amount']}" + (f" UTR {w['utr']}" if w["utr"] else "") + f": {reason}")
     return wid
 
 
@@ -205,21 +218,21 @@ def xlsx(db, u, **filters):
     book = Workbook()
     sheet = book.active
     sheet.title = "Paid wages"
-    head = ["Paid on", "UTR / reference", "Working staff", "Team / worker", "Account holder", "Account number", "IFSC", "Bank", "Amount",
+    head = ["Paid on", "Working staff", "Team / worker", "Account holder", "Account number", "IFSC", "Bank", "Amount",
             "Paid from", "ULB", "PC name", "Wage type", "Work period", "Wage sheet", "Recorded by"]
     sheet.append(head)
     for cell in sheet[1]:
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="DDEBF7")
     for x in data["items"]:
-        sheet.append([x["paid_on"], x["utr"], safe(x["payee_name"]), safe(x["team"]), safe(x["holder"]), x["account_no"], x["ifsc"], safe(x["bank"]),
+        sheet.append([x["paid_on"], safe(x["payee_name"]), safe(x["team"]), safe(x["holder"]), x["account_no"], x["ifsc"], safe(x["bank"]),
                       float(Decimal(x["amount"])), safe(x["paid_from"]), safe(x["ulb"]), safe(x["pc_name"]), x["wage_type"],
                       f"{x['period_from']} to {x['period_to']}", f"WC-{x['comparison']:05d}" if x["comparison"] else x["ref"], safe(x["author_name"] or "")])
-        sheet.cell(sheet.max_row, 6).number_format = "@"
-    sheet.append(["Total", "", "", "", "", "", "", "", float(Decimal(data["total"]))])
+        sheet.cell(sheet.max_row, 5).number_format = "@"
+    sheet.append(["Total", "", "", "", "", "", "", float(Decimal(data["total"]))])
     for cell in sheet[sheet.max_row]:
         cell.font = Font(bold=True)
-    for i, w in enumerate([11, 22, 24, 26, 24, 20, 13, 24, 11, 14, 22, 16, 13, 24, 11, 16], 1):
+    for i, w in enumerate([11, 24, 26, 24, 20, 13, 24, 11, 14, 22, 16, 13, 24, 11, 16], 1):
         sheet.column_dimensions[get_column_letter(i)].width = w
     out = BytesIO()
     book.save(out)
@@ -309,6 +322,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
             require(y["status"] == "Approved", "Wage sheet is not approved.")
             require(y["beneficiary"] and y["account_no"], "No bank details assigned.")
             require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), "Already marked paid.")
+            _check_payee(db, y, row["paid_on"])
             used = db.execute("SELECT 1 FROM wage_payment WHERE utr<>'' AND utr=? AND reversed IS NULL", (utr,)).fetchone()
             require(not used, f"UTR {utr} is already recorded.")
             ready.append(row)

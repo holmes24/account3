@@ -366,7 +366,46 @@ def preview(db, u, p):
     return compute(db, p)
 
 
+def _same_name(value):
+    return " ".join(re.sub(r"[.,'/()_-]", " ", str(value or "")).lower().split())
+
+
+def paid_twice(db, ulb, app_id, wage_type, start, end, workers, skip=(), paid_only=False):
+    """The first worker in `workers` [{name, person}] who is on another live sheet of this ULB and wage type for
+    overlapping dates, as {name, sheet, period_from, period_to}. Bank accounts are not compared: wages may go to a
+    relative's account, and one account may serve several workers. `paid_only` looks only at recorded payments."""
+    names = {_same_name(w["name"]) for w in workers} - {""}
+    people = {w["person"] for w in workers if w.get("person")}
+    live = ("EXISTS(SELECT 1 FROM wage_payment w WHERE w.payee=y.id AND w.reversed IS NULL)" if paid_only
+            else "c.status NOT IN ('Revised','Rejected')")
+    for r in rows(db, f"""SELECT c.id sheet,c.period_from,c.period_to,c.ulb,c.app_id,y.name,y.person FROM wage_comparison c
+            JOIN wage_comparison_line l ON l.comparison=c.id JOIN wage_comparison_payee y ON y.line=l.id
+            WHERE c.wage_type=? AND c.period_from<=? AND c.period_to>=? AND {live} ORDER BY c.id""", (wage_type, end, start)):
+        same_ulb = _same_name(r["ulb"]) == _same_name(ulb) or (app_id and r["app_id"] == app_id)
+        if r["sheet"] not in skip and same_ulb and (_same_name(r["name"]) in names or (r["person"] and r["person"] in people)):
+            return r
+    return None
+
+
+def _dates(r):
+    return " to ".join("/".join(reversed(r[k].split("-"))) for k in ("period_from", "period_to"))
+
+
+def _guard_paid_twice(db, header, workers, cid=None, revises=None):
+    r = paid_twice(db, header["ulb"], header["app_id"], header["wage_type"], header["period_from"], header["period_to"], workers,
+                   skip=(cid, revises))
+    require(not r, f"{r['name']} is already on wage sheet WC-{r['sheet']:05d} for {_dates(r)}, so the same wages could be paid twice. "
+                   "Change that sheet instead. For plates that were missed, use Back-dated plates. "
+                   "If this is another person with the same name, write the name differently." if r else "")
+
+
+def _guard_saved(db, c):
+    _guard_paid_twice(db, c, rows(db, "SELECT y.name,y.person FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line "
+                                      "WHERE l.comparison=?", (c["id"],)), c["id"], c["revises"])
+
+
 def _guard_workers(db, result, cid=None, revises=None):
+    _guard_paid_twice(db, result, [y for line in result["lines"] for y in line["payees"]], cid, revises)
     if not result["snapshot"]:
         return
     ids = [line["qr_emp_id"] for line in result["lines"] if line["qr_emp_id"] is not None]
@@ -526,6 +565,7 @@ def action(db, u, cid, p):
         require(c["status"] == "Draft", "Only a draft can be submitted.")
         fresh = _verify_unchanged(db, c)
         require(fresh["blocking"] == 0, "Resolve every missing count, unmapped category and unconfirmed identity before submitting: " + "; ".join(fresh["issues"][:5]))
+        _guard_saved(db, c)
         db.execute("UPDATE wage_comparison SET status='Submitted',submitted_by=?,submitted=? WHERE id=?", (u["id"], stamp, cid))
         if c["snapshot"]:
             from scanify import lock_snapshot
@@ -538,6 +578,7 @@ def action(db, u, cid, p):
         import review_flow
         review_flow.require_stage(db, review_flow.WAGE, cid, review_flow.SIGN)
         _verify_unchanged(db, c)
+        _guard_saved(db, c)
         if c["revises"]:
             _check_replacement(db, one(db, "SELECT * FROM wage_comparison WHERE id=?", (c["revises"],)))
         db.execute("UPDATE wage_comparison SET status='Approved',approved_by=?,approved=?,approve_note=? WHERE id=?", (u["id"], stamp, note, cid))

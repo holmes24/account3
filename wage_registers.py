@@ -152,7 +152,7 @@ def _pay(db, u, r, ref, when, paid_from, source):
     db.execute("UPDATE backdated_plates SET status='Paid',paid_on=?,reference=?,paid_from=?,paid_holder=?,paid_account=?,paid_ifsc=?,paid_bank=?,"
                "pay_source=?,paid_by=?,paid_at=? WHERE id=?", (when, ref, paid_from, k["name"], k["account_no"], k["ifsc"], k["bank"] or "", source, u["id"], now(), r["id"]))
     audit(db, u["id"], "Back-dated plates paid", "backdated_plates", r["id"],
-          f"Paid on {_ddmm(when)}, UTR {ref}, ₹{r['amount']} to {k['name']} ····{k['account_no'][-4:]}" + (f" from {paid_from}" if paid_from else "")
+          f"Paid on {_ddmm(when)}, " + (f"UTR {ref}, " if ref else "") + f"₹{r['amount']} to {k['name']} ····{k['account_no'][-4:]}" + (f" from {paid_from}" if paid_from else "")
           + (" (sheet upload)" if source == "Sheet upload" else ""))
 
 
@@ -238,7 +238,7 @@ def decide_backdated(db, u, bid, p):
         require(len(note) >= 3, "Give the reason (for example: returned by bank, wrong account).")
         db.execute("UPDATE backdated_plates SET status='Approved',paid_on=NULL,reference='',paid_from='',paid_holder='',paid_account='',paid_ifsc='',"
                    "paid_bank='',pay_source='',paid_by=NULL,paid_at=NULL WHERE id=?", (bid,))
-        event = f"Payment cancelled (was UTR {r['reference']} on {_ddmm(r['paid_on'])}): {note}"
+        event = f"Payment cancelled (was {"UTR " + r["reference"] + " " if r["reference"] else ""}on {_ddmm(r['paid_on'])}): {note}"
     else:
         raise ValueError("Unknown action.")
     audit(db, u["id"], "Back-dated plates updated", "backdated_plates", bid, event)
@@ -260,20 +260,20 @@ def backdated_xlsx(db, u, ulb="", status=""):
     ws.append(["Days late = days between the last work date and the date the plates were added."])
     ws.append([])
     head = ["Sr. No", "ULB", "Worker", "Work date from", "Work date to", "Added on", "Days late", "Plates", "Rate", "Amount", "Reason",
-            "Status", "Approved / rejected by", "Paid on", "UTR / reference", "Paid to (account holder)", "Account number", "IFSC", "Entry ID"]
+            "Status", "Approved / rejected by", "Paid on", "Paid to (account holder)", "Account number", "IFSC", "Entry ID"]
     ws.append(head)
     for c in ws[ws.max_row]:
         c.font = Font(bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor="1F3A5F"); c.alignment = Alignment(wrap_text=True)
     for n, r in enumerate(data["items"], 1):
         ws.append([n, safe(r["ulb"]), safe(r["worker"]), _ddmm(r["work_from"]), _ddmm(r["work_to"]), _ddmm(r["added_on"]), r["days_late"],
                    r["plates"], float(r["rate"]), float(r["amount"]), safe(r["reason"]), r["status"], r["decided_name"],
-                   _ddmm(r["paid_on"]), safe(r["reference"]), safe(r["holder"] or ""), r["account_no"] or "", r["ifsc"] or "", r["ref"]])
-        ws.cell(ws.max_row, 17).number_format = "@"
+                   _ddmm(r["paid_on"]), safe(r["holder"] or ""), r["account_no"] or "", r["ifsc"] or "", r["ref"]])
+        ws.cell(ws.max_row, 16).number_format = "@"
     ws.append([])
     ws.append(["", "", "", "", "", "", "", "", "TOTAL", float(Decimal(data["total"]))])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
-    for i, w in enumerate([6, 22, 22, 13, 13, 12, 9, 8, 8, 11, 36, 18, 20, 12, 18, 24, 20, 13, 11], 1):
+    for i, w in enumerate([6, 22, 22, 13, 13, 12, 9, 8, 8, 11, 36, 18, 20, 12, 24, 20, 13, 11], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     out = BytesIO()
     book.save(out)

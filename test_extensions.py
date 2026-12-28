@@ -776,7 +776,7 @@ class BankDetails(WageComparisons):
         self.assertEqual(self.acct.get("/api/wage-payments?search=BULK123&reversed=1").json()["items"][0]["reverse_reason"] in ("Returned by bank", ""), True)
         query = "?start=2026-05-12&end=2026-05-12&ulb=Sample%20Nagar%20Panchayat"
         ledger = self.ok(self.acct.get("/api/reports/recorded-payments"+query))["rows"]
-        self.assertEqual(len([r for r in ledger if r[6] == "BULK123"]), 1)
+        self.assertEqual(len([r for r in ledger if r[3] in ("Pay One", "Pay Two")]), 1)
         dash = self.ok(self.acct.get("/api/dashboard"+query))
         self.assertEqual(sum(Decimal(r[-1]) for r in ledger), Decimal(next(m["value"] for m in dash["metrics"] if m["key"]=="paid")))
         version = self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))["version"]
@@ -786,6 +786,29 @@ class BankDetails(WageComparisons):
         self.assertEqual(self.acct.post("/api/wage-payments", json=dict(paid_on="2026-05-13", items=[dict(payee=ys2[0]["id"], utr="BULK123")])).status_code, 400, "UTR from another transfer is refused")
         raw = self.acct.get("/api/wage-payments/xlsx?search=Pay")
         self.assertEqual(raw.status_code, 200)
+
+    def test_same_wages_are_not_paid_twice(self):
+        dates = ("2026-02-02", "2026-02-08")
+        cid, ys = self._approved_with_bank("Twice Team", ["Twice Worker"], *dates)
+        pay = lambda y, day: self.acct.post("/api/wage-payments", json=dict(paid_on=day, items=[dict(payee=y["id"], utr="")]))
+        self.assertIn("before the work began", pay(ys[0], "2020-01-01").json()["detail"])
+        self.ok(pay(ys[0], "2026-02-10"))
+        one = lambda name: [self.team("Any team", (5, 0, 0, 0, 0), [dict(name=name, rate="8")])]
+        post = lambda name, start, end, **more: self.acct.post("/api/wage-comparisons", json=self.manual(one(name), period_from=start, period_to=end, **more))
+        again = post("twice  worker.", "2026-02-08", "2026-02-14")
+        self.assertEqual(again.status_code, 400)
+        self.assertIn(f"already on wage sheet WC-{cid:05d}", again.json()["detail"])
+        # Other dates, another ULB and another worker are all fine.
+        self.ok(post("Twice Worker", "2026-02-09", "2026-02-14"))
+        self.ok(post("Twice Worker", *dates, ulb="Another Nagar Panchayat"))
+        other = self.ok(post("Someone Else", *dates))["id"]
+        # A sheet saved before this check existed is still stopped when it is sent.
+        with connect() as db:
+            db.execute("UPDATE wage_comparison_payee SET name='Twice Worker' WHERE line IN (SELECT id FROM wage_comparison_line WHERE comparison=?)", (other,))
+            db.commit()
+        version = self.ok(self.acct.get(f"/api/wage-comparisons/{other}"))["version"]
+        sent = self.acct.post(f"/api/wage-comparisons/{other}/action", json=dict(action="Submit", version=version))
+        self.assertEqual(sent.status_code, 400)
 
     def test_upload_filled_sheet_marks_rows_paid(self):
         cid, ys = self._approved_with_bank("Upload Team", ["Up One", "Up Two"], "2026-04-06", "2026-04-12")
@@ -835,7 +858,6 @@ class BankDetails(WageComparisons):
             return cid, draft
         pair = [dict(name="Asha Layout", rate="7.5"), dict(name="Chitra Layout", rate="7.5")]
         contractor = dict(self.team("Gita Layout", (586, 0, 0, 0, 0), [dict(name="Gita Layout", rate="16")]), role="Contractor")
-        cid, draft = approve([self.team("Asha and Chitra", (400, 60, 20, 13, 0), pair), contractor], "Regular wages")
         fe, _ = approve([dict(self.team("FE pair", (201, 0, 0, 0, 0), pair), role="FE")], "Regular wages")
         with connect() as db:  # as an FE wage from Scanify is kept: the team's rate, and each worker's share in rupees
             db.execute("UPDATE wage_comparison SET wage_type='FE wages' WHERE id=?", (fe,))
@@ -843,6 +865,7 @@ class BankDetails(WageComparisons):
             db.execute("UPDATE wage_comparison_payee SET rate=amount,units='1',unrounded=amount WHERE line IN (SELECT id FROM wage_comparison_line WHERE comparison=?)", (fe,))
             db.commit()
         self.ok(self.acct.post(f"/api/wage-comparisons/{fe}/pc-name", json=dict(pc_name="Layout PC")))
+        cid, draft = approve([self.team("Asha and Chitra", (400, 60, 20, 13, 0), pair), contractor], "Regular wages")
 
         ws = grid(draft, "Wages 7-13.9.26")
         self.assertIn("NOT APPROVED", ws["A1"].value)
@@ -1571,7 +1594,10 @@ class SupervisorExpenses(Base):
         listed = self.ok(self.acct.get("/api/supervisor-payments?mode=UPI"))["items"]
         self.assertEqual([x["sheet"] for x in listed if x["sheet"] == first], [first])
         ws = load_workbook(io.BytesIO(self.acct.get("/api/supervisor-payments/xlsx").content)).active
-        self.assertEqual([c.value for c in ws[1]][:3], ["Paid on", "How paid", "UTR / reference"])
+        self.assertEqual([c.value for c in ws[1]][:3], ["Paid on", "How paid", "Field supervisor"])
+        self.assertNotIn("UTR", " ".join(str(c.value) for c in ws[1]))
+        self.assertEqual((ws["I1"].value, ws.cell(ws.max_row, 1).value), ("Amount paid", "Total"))
+        self.assertEqual(ws.cell(ws.max_row, 9).value, sum(r[8] for r in ws.iter_rows(min_row=2, max_row=ws.max_row - 1, values_only=True)))
         # The bill comes after payment: the photo is filed against the paid line; amounts and payment stay as they were.
         awaited = self.ok(self.acct.get(f"/api/supervisor-expenses/bills-awaited?supervisor={sup}"))["items"]
         self.assertEqual([(x["description"], x["total"], x["state"], x["note"]) for x in awaited], [("Hotel", "1000", "Paid", "hotel to send bill")])
@@ -2096,7 +2122,7 @@ class OfficeRoles(Base):
         self.assertEqual(payees()["Payee One"]["hold_note"], "Field book not received")
         self.checks_by_login(cid)
         self.act(self.sig, cid, "Approve")
-        pay = lambda name: self.acct.post("/api/wage-payments", json=dict(paid_on="2026-05-12", items=[dict(payee=payees()[name]["id"])]))
+        pay = lambda name: self.acct.post("/api/wage-payments", json=dict(paid_on="2026-10-22", items=[dict(payee=payees()[name]["id"])]))
         self.no(pay("Payee One"), "on hold")
         with connect() as db:
             from bank_details import _sheet_rows
@@ -2291,8 +2317,7 @@ class OfficeRoles(Base):
         self.no(do(self.ver, "approve"))
         self.ok(do(self.sig, "approve"))
         self.no(do(self.ver, "pay", mode="Cash", date="2026-05-12"), "Accounts login")
-        self.no(do(self.acct, "pay", mode="UPI", date="2026-05-12"), "")
-        self.ok(do(self.acct, "pay", mode="UPI", date="2026-05-12", reference="ROLES000001"))
+        self.ok(do(self.acct, "pay", mode="UPI", date="2026-05-12"))  # The UPI transaction ID is optional.
         paid = get()
         self.assertEqual((paid["status"], paid["asked"], paid["amount"], paid["paid_mode"], paid["still_owed"]), ("Paid", "5000", "4000", "UPI", "0"), "An advance is not its own earlier advance")
         with connect() as db:

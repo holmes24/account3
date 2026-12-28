@@ -126,7 +126,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
   {message&&<p role="status" className="wb-note">{message}</p>}<ErrorText e={issue||error}/>
   {data&&!items.length&&<p>No QR uploads for these filters.</p>}
   {items.length>0&&<div className="dt-wrap"><table className="dt qri-table" aria-label="Merchant QR uploads">
-   <thead><tr><th>QR</th>{!field&&<th>Supervisor</th>}<th>Shop</th><th>Paid (₹)</th>{!field&&<th>UTR</th>}<th>Status</th></tr></thead>
+   <thead><tr><th>QR</th>{!field&&<th>Supervisor</th>}<th>Shop</th><th>Paid (₹)</th><th>Status</th></tr></thead>
    <tbody>{items.map(r=>{
     const entry=entries[r.id]||{},pending=!r.paid&&canWrite&&!field;
     return <tr key={r.id}>
@@ -136,7 +136,6 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
      <td>{pending?<div className="row gap"><input type="checkbox" aria-label={'Select QR '+r.id} checked={!!entry.selected} onChange={e=>edit(r.id,{selected:e.target.checked})}/>
       <input className="qr-paid" disabled={busy} aria-label={'Paid for QR '+r.id} inputMode="decimal" value={entry.amount||''} placeholder="Amount" onChange={e=>edit(r.id,{amount:e.target.value,selected:!!e.target.value})}
        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const all=Array.from(e.currentTarget.closest('table')!.querySelectorAll<HTMLInputElement>('.qr-paid'));all[all.indexOf(e.currentTarget)+1]?.focus()}}}/></div>:r.paid?rs(r.paid):'—'}</td>
-     {!field&&<td>{pending?<input aria-label={'Reference for QR '+r.id} placeholder="Optional" value={entry.reference||''} onChange={e=>edit(r.id,{reference:e.target.value})}/>:r.reference||'—'}</td>}
      <td>{pending?<div className="row gap"><button disabled={busy||!entry.amount} className="soft small" title="Records that this QR was paid. No money moves from here." onClick={()=>confirm([r])}>Confirm paid</button><button className="textbtn" disabled={busy} onClick={()=>dismiss(r.id)}>Dismiss</button></div>:
        !r.paid?'Not paid yet':field?'Paid':<>{r.available?<span className="pill amber">{rs(r.available)} not on a sheet yet</span>:null} {r.links.map((l,i)=><button key={i} className="textbtn" onClick={()=>open(l.sheet)}>On sheet #{l.sheet}: {rs(l.paise)}</button>)}</>}</td>
     </tr>
@@ -150,7 +149,6 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
      {canWrite&&<div className="qri-upload">
       <label>Actual paid (₹)<input inputMode="decimal" value={entries[preview.id]?.amount||''} onChange={e=>edit(preview.id,{amount:e.target.value,selected:!!e.target.value})}/></label>
       {!preview.vpa&&!preview.bank&&<label>UPI ID or bank<input placeholder="Optional" maxLength={150} value={entries[preview.id]?.bank||''} onChange={e=>edit(preview.id,{bank:e.target.value})}/></label>}
-      <label>UTR / reference<input value={entries[preview.id]?.reference||''} placeholder="Optional" onChange={e=>edit(preview.id,{reference:e.target.value})}/></label>
       <button className="primary" disabled={busy||!entries[preview.id]?.amount} onClick={()=>confirm([preview])}>Confirm payment</button>
      </div>}
     </>}
@@ -168,17 +166,15 @@ const portion=(part:any)=>part?.amount??part;
 const validMoney=(value:any)=>/^\d+(\.\d{1,2})?$/.test(String(value))&&cents(value)>0;
 function partTotal(parts:any){return Object.values(parts).reduce<number>((n,v)=>n+cents(portion(v)),0)}
 const paymentLimit=(q:any,info:any)=>q.paid!=null?q.available:validMoney(info?.amount)?cents(info.amount):0;
-const payee=(q:any)=>[q.merchant,q.vpa,q.bank,q.reference].filter(Boolean).join(' · ')||'No payee details · check image';
+const payee=(q:any)=>[q.merchant,q.vpa,q.bank].filter(Boolean).join(' · ')||'No payee details · check image';
 
 function PendingPayment({q,info={},edit,locked}:any){
- if(locked)return <span>Company paid {rs(cents(info.amount))} {[info.bank,info.reference].filter(Boolean).join(' · ')}</span>;
+ if(locked)return <span>Company paid {rs(cents(info.amount))} {info.bank||''}</span>;
  return <div className="qri-payment">
   <label>Actual paid (₹)<input aria-label={'Actual paid for QR '+q.id} inputMode="decimal" value={info.amount||''}
     placeholder="Amount" onChange={e=>edit({...info,amount:e.target.value})}/></label>
   {!q.vpa&&!q.bank&&<label>UPI ID or bank<input aria-label={'UPI ID or bank for QR '+q.id} maxLength={150} placeholder="Optional"
     value={info.bank||''} onChange={e=>edit({...info,bank:e.target.value})}/></label>}
-  <label>UTR / reference<input aria-label={'UTR for QR '+q.id} maxLength={100} placeholder="Optional"
-    value={info.reference||''} onChange={e=>edit({...info,reference:e.target.value})}/></label>
  </div>
 }
 
@@ -281,10 +277,9 @@ export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,c
     <button type="button" className="primary small" aria-label={'Add QR '+q.id} disabled={!r.ready} onClick={()=>add(q)}>Add <kbd aria-hidden="true">Enter</kbd></button>
     {(r.problem||r.ready&&(r.known?r.left:r.typed)>r.use)&&<small className={'qrp-note'+(r.problem?' fs-red':'')} role={r.problem?'alert':undefined}>{r.problem||rs(r.use)+' goes on this expense. '+rs((r.known?r.left:r.typed)-r.use)+' stays on the QR for another expense.'}</small>}
     {!r.known&&(more[q.id]?<div className="qrp-more">
-      <label>UTR / reference<input aria-label={'UTR for QR '+q.id} maxLength={100} placeholder="Optional" value={draft.reference||''} onChange={e=>set({reference:e.target.value})} onKeyDown={enter(q)}/></label>
       {!q.vpa&&!q.bank&&<label>UPI ID or bank<input aria-label={'UPI ID or bank for QR '+q.id} maxLength={150} placeholder="Optional" value={draft.bank||''} onChange={e=>set({bank:e.target.value})} onKeyDown={enter(q)}/></label>}
       <label>Use on this expense (₹)<input aria-label={'Amount to use from QR '+q.id} inputMode="decimal" placeholder="All it needs" value={draft.use||''} onChange={e=>set({use:e.target.value.trim()})} onKeyDown={enter(q)}/></label>
-     </div>:<button type="button" className="textbtn qrp-addmore" aria-label={'Add UTR or split QR '+q.id} onClick={()=>showMore({...more,[q.id]:true})}>Add UTR or split</button>)}
+     </div>:<button type="button" className="textbtn qrp-addmore" aria-label={'Split QR '+q.id} onClick={()=>showMore({...more,[q.id]:true})}>Split this QR</button>)}
     {zoom===q.id&&<img className="qrp-zoom" src={src} alt={'Photo of QR '+q.id}/>}
    </div>
   })}
@@ -326,13 +321,13 @@ export function ComparisonQr({sheet,assignments,assign}:any){
   <div className="qri-tools">
    <h3>Match QR payments</h3>
    <span>{ddmmyyyy(sheet.period_start)} – {ddmmyyyy(sheet.period_end)}</span>
-   <input type="search" aria-label="Search period payments" placeholder="Merchant, UPI ID, bank or reference" value={search} onChange={e=>{P(0);S(e.target.value)}}/>
+   <input type="search" aria-label="Search period payments" placeholder="Merchant, UPI ID or bank" value={search} onChange={e=>{P(0);S(e.target.value)}}/>
    <button type="button" className="soft small" onClick={()=>R(x=>x+1)}>Refresh</button>
   </div>
   <p className="muted small">For pending QRs, enter the actual amount paid. Choosing an expense confirms you verified the payment. Adjust the allocation to split it. Save final sheet records selected payments without sending money.</p>
   <ErrorText e={error}/>
   {data&&<div className="dt-wrap"><table className="dt" aria-label="QR payments in expense period">
-   <thead><tr><th>QR / date</th><th>Merchant / reference</th><th>Paid</th><th>Available</th><th>Apply to expense</th></tr></thead>
+   <thead><tr><th>QR / date</th><th>Merchant</th><th>Paid</th><th>Available</th><th>Apply to expense</th></tr></thead>
    <tbody>{data.items.map(q=>{
     const left=limit(q)-used('id',q.id);
     const matches=q.paid&&left>0?targets.filter(t=>{

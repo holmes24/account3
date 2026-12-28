@@ -382,8 +382,8 @@ def report(db, u, name, f):
     if name == "recorded-payments":
         require(not any(f[k] for k in ("person", "pcs", "status")), "Filter recorded payments by date and ULB.")
         data = recorded_payments(db, f["start"], f["end"], f["ulb"])
-        return "Recorded payments by source", ["Date", "Source", "Record", "Payee", "ULB", "Type", "Reference", "Amount"], [
-            [r[k] for k in ("date", "source", "record", "payee", "ulb", "purpose", "reference", "amount")] for r in data]
+        return "Recorded payments by source", ["Date", "Source", "Record", "Payee", "ULB", "Type", "Amount"], [
+            [r[k] for k in ("date", "source", "record", "payee", "ulb", "purpose", "amount")] for r in data]
     if name == "ulb-wage-summary":
         data = [c for c in rows(db, "SELECT * FROM wage_comparison ORDER BY ulb,period_from") if (not f["ulb"] or c["ulb"] == f["ulb"]) and (not f["status"] or c["status"] == f["status"]) and _in(c["period_to"], f["start"], None) and _in(c["period_from"], None, f["end"])]
         return "ULB-wise wage summary", ["Comparison", "ULB", "From", "To", "Type", "Unique plates", "Workers", "Proposed wages", "Status"], \
@@ -447,16 +447,16 @@ def report(db, u, name, f):
                 continue
             days = json.loads(r["payload"])["days"]
             counts = [sum(d[m] for d in days) for m in ("breakfast", "lunch", "dinner")]
-            out.append([r["week_start"], r["week_end"], r["employee"], r["ulb"], r["coordinator"] or "", *counts, r["gross"], r["adjustment"], r["payable"], r["status"], "", ""])
+            out.append([r["week_start"], r["week_end"], r["employee"], r["ulb"], r["coordinator"] or "", *counts, r["gross"], r["adjustment"], r["payable"], r["status"], ""])
         import weekly_fooding as wf
         for x in rows(db, wf.ITEM_SQL + " ORDER BY i.week_start,s.name COLLATE NOCASE"):
             state = wf.status(x)
             if f["person"] or (f["ulb"] and x["ulb"] != f["ulb"]) or (f["pcs"] and str(x["pcs"]) != f["pcs"]) or (f["status"] and state != f["status"]) or not _in(x["week_start"], f["start"], f["end"]):
                 continue
             out.append([x["week_start"], x["week_end"], x["name"], x["ulb"], x["pcs_name"], x["breakfast_days"], x["lunch_days"], x["dinner_days"], x["gross"],
-                        fmt(wf.dec(x["leave_cut"]) + wf.dec(x["other_cut"])), x["payable"], state, x["paid_on"] or "", x["utr"] or ""])
+                        fmt(wf.dec(x["leave_cut"]) + wf.dec(x["other_cut"])), x["payable"], state, x["paid_on"] or ""])
         out.sort(key=lambda r: (r[0], r[2].casefold()))
-        return "Weekly fooding roster report", ["Week start", "Week end", "Worker", "ULB", "Coordinator", "Breakfasts", "Lunches", "Dinners", "Week total", "Less leave and other", "Payable", "Status", "Paid on", "UTR / reference"], out
+        return "Weekly fooding roster report", ["Week start", "Week end", "Worker", "ULB", "Coordinator", "Breakfasts", "Lunches", "Dinners", "Week total", "Less leave and other", "Payable", "Status", "Paid on"], out
     if name in {"advance-register", "outstanding-advances"}:
         reg = advance_register(db, u, f["start"], f["end"], f["ulb"], f["person"])
         data = reg["advances"] if name == "advance-register" else [a for a in reg["advances"] if Decimal(a["outstanding"]) > 0]

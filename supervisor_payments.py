@@ -66,7 +66,7 @@ def pay_mode(value, default="Bank transfer"):
 
 
 def reference(mode, value):
-    """UTR for a bank transfer, UPI transaction ID, cheque number; a cash voucher number is optional."""
+    """UTR, UPI transaction ID, cheque or voucher number. Always optional: too many payments to type one for each."""
     if mode == "Cash" and not str(value or "").strip():
         return ""
     import wage_payments as wp
@@ -317,6 +317,10 @@ def _paid_on(value):
     return wp._paid_on(value)
 
 
+def _check_date(s, paid_on):
+    require(paid_on >= s["period_start"], f"The paid date {_ddmm(paid_on)} is before the expense period began ({_ddmm(s['period_start'])}). Check the date.")
+
+
 def _payable(db, sheet_id):
     s = one(db, "SELECT e.*,s.code supervisor_code,b.name holder,b.account_no,b.ifsc,b.bank bank_name FROM fs_expense_sheet e "
                 "JOIN fs_supervisor s ON s.id=e.supervisor LEFT JOIN beneficiary b ON b.id=e.beneficiary WHERE e.id=?", (sheet_id,))
@@ -328,7 +332,7 @@ def _payable(db, sheet_id):
 def mark_paid(db, u, p, source="Manual"):
     """items: [{sheet, utr, amount?}] with one paid_on / paid_from / mode. Amount defaults to the balance;
     a smaller amount is a part payment. The same UTR on several items means one bulk transfer.
-    mode: Bank transfer (needs the saved bank account and UTR), UPI (UPI transaction ID; paid_to = UPI ID or phone),
+    mode: Bank transfer (needs the saved bank account), UPI (UPI transaction ID; paid_to = UPI ID or phone),
     Cash (voucher number optional; paid_to = who received it) or Cheque (cheque number)."""
     payer(u)
     require(p.get("signed_sheet") is True, "Confirm that the final expense sheet was signed before recording payment.")
@@ -353,6 +357,7 @@ def mark_paid(db, u, p, source="Manual"):
         amount = s["balance"] if item.get("amount") in (None, "") else _money(re.sub(r"[,₹\s]", "", str(item["amount"])))
         require(amount > 0, f"{who}: enter the amount paid.")
         require(amount <= s["balance"], f"{who}: {_inr(amount)} is more than the {_inr(s['balance'])} still to pay.")
+        _check_date(s, paid_on)
         utr = reference(mode, item.get("utr"))
         if utr:
             clash = db.execute("SELECT e.name FROM fs_payment w JOIN fs_expense_sheet e ON e.id=w.sheet "
@@ -428,20 +433,20 @@ def xlsx(db, u, **filters):
     book = Workbook()
     sheet = book.active
     sheet.title = "Paid supervisor expenses"
-    sheet.append(["Paid on", "How paid", "UTR / reference", "Field supervisor", "Supervisor ID", "Account holder", "Account number", "IFSC", "Bank",
+    sheet.append(["Paid on", "How paid", "Field supervisor", "Supervisor ID", "Account holder", "Account number", "IFSC", "Bank",
                   "Amount paid", "Paid from", "ULB", "PC", "Expense period", "Approved amount", "Recorded by"])
     for cell in sheet[1]:
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="DDEBF7")
     for x in data["items"]:
-        sheet.append([_ddmm(x["paid_on"]), x["mode"], x["utr"], safe(x["supervisor_name"]), x["supervisor_code"], safe(x["holder"]), x["account_no"], x["ifsc"],
+        sheet.append([_ddmm(x["paid_on"]), x["mode"], safe(x["supervisor_name"]), x["supervisor_code"], safe(x["holder"]), x["account_no"], x["ifsc"],
                       safe(x["bank"]), float(_d(x["amount"])), safe(x["paid_from"]), safe(x["ulb"]), safe(x["pc_name"]),
                       f"{_ddmm(x['period_start'])} to {_ddmm(x['period_end'])}", float(_d(x["approved_amount"])), safe(x["author_name"] or "")])
-        sheet.cell(sheet.max_row, 7).number_format = "@"
-    sheet.append(["Total", "", "", "", "", "", "", "", "", float(_d(data["total"]))])
+        sheet.cell(sheet.max_row, 6).number_format = "@"
+    sheet.append(["Total", "", "", "", "", "", "", "", float(_d(data["total"]))])
     for cell in sheet[sheet.max_row]:
         cell.font = Font(bold=True)
-    for i, w in enumerate([11, 13, 22, 24, 12, 24, 20, 13, 24, 12, 14, 20, 18, 24, 14, 16], 1):
+    for i, w in enumerate([11, 13, 24, 12, 24, 20, 13, 24, 12, 14, 20, 18, 24, 14, 16], 1):
         sheet.column_dimensions[get_column_letter(i)].width = w
     out = BytesIO()
     book.save(out)
@@ -660,6 +665,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
             row["paid_from"] = clean(r.get("PAID FROM (BANK/GPAY)") or default_paid_from, 60)
             _utr(utr)
             require(s["status"] == "Approved", "The sheet is not approved.")
+            _check_date(s, row["paid_on"])
             require(s["account_no"], "No bank account chosen for this supervisor.")
             require(s["balance"] > 0, "Already fully paid.")
             require(0 < amount <= s["balance"], f"Amount {_inr(amount)} is more than the {_inr(s['balance'])} still to pay.")
