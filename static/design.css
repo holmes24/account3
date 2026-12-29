@@ -266,33 +266,64 @@ table.dt th.num .dt-sort{flex-direction:row-reverse}
 .financeOverview.fold>summary h2{display:inline;font-size:17px;margin:0}
 .financeOverview.fold>summary small{color:var(--soft-ink);font-weight:400;margin-left:6px}
 
-/* 25 Dec: choosing the company QR for an expense. One row a QR: photo, shop, amount, Enter. */
-.qrp{display:grid;gap:8px;background:#fff;border:1px solid #b9d9d3;padding:14px}
-.qrp-head{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
-.qrp-head>div{flex:1 1 240px;display:grid;gap:2px}
-.qrp small{display:block;color:#476461}
-.qrp p{margin:0}
-.bill-entry .qrp .qrp-search{width:100%;margin:0;text-align:left}
-.qrp-row{display:grid;grid-template-columns:52px minmax(0,1fr) 128px auto;gap:6px 14px;align-items:center;padding:10px;border:1px solid #d8e2e9;border-radius:8px}
-.qrp-row:focus-within{border-color:#0c7a6b;background:#f2faf8}
-.qrp-row.is-added{grid-template-columns:52px minmax(0,1fr) auto;background:#e8f7f2;border-color:#b9d9d3}
-.qrp-tick{text-align:center;font-weight:700;font-size:18px;color:#0c6b5e}
-.qrp-photo{width:52px;height:52px;padding:0;border:1px solid #d0dbe6;border-radius:6px;background:#fff;overflow:hidden;cursor:zoom-in}
-.qrp-photo[aria-expanded=true]{cursor:zoom-out}
-.qrp-photo img{display:block;width:100%;height:100%;object-fit:cover}
-.qrp-payee{overflow-wrap:anywhere}
-.qrp-payee em{font-style:normal;font-weight:600;color:#0c6b5e}
-.qrp-amount,.qrp-more label{display:grid;gap:3px;font-size:12px;color:#25413e}
-.bill-entry .qrp .qrp-amount input,.bill-entry .qrp .qrp-more input{width:100%;min-width:0;margin:0;padding:8px;border:1px solid #9fc4bd;border-radius:6px;background:#fff;font:inherit}
-.bill-entry .qrp .qrp-amount input{text-align:right;font-size:15px;font-weight:600}
-.qrp-row>.primary{align-self:end;min-height:38px}
-.qrp-row kbd{font:inherit;font-size:11px;opacity:.85;border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
-.qrp-note,.qrp-more,.qrp-addmore,.qrp-zoom{grid-column:2/-1}
-.qrp-addmore{justify-self:start;font-size:12px}
-.qrp-more{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
-.qrp-zoom{max-width:min(320px,100%);max-height:55vh;object-fit:contain}
-@media(max-width:640px){.qrp-row{grid-template-columns:52px minmax(0,1fr) auto}.qrp-row .qrp-payee{grid-column:2/-1}.qrp-row.is-added .qrp-payee{grid-column:auto}
- .qrp-row .qrp-amount{grid-column:1/3}.qrp-row kbd{display:none}.qrp-note,.qrp-more,.qrp-addmore,.qrp-zoom{grid-column:1/-1}}
+/* Adding a company QR: one button on the expense, one window. */
+.qr-chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:0;height:28px;padding:0 9px;border:1px solid #9cc9c1;border-radius:7px;background:#fff;color:var(--accent-dark);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.qr-chip:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent)}
+.qr-chip:disabled{color:#7f908f;border-color:#d7e0e6;background:#f7f9fa;cursor:not-allowed;opacity:1}
+.qr-chip.is-paid{background:#e2f6ef;border-color:#83c6b5;color:#075d54}
+.qr-chip.is-plain{background:var(--warn-soft);border-color:#e6c878;color:#6d4800}
+.qr-chip svg{flex:none}.qr-chip span{overflow:hidden;text-overflow:ellipsis}.shell .qr-chip small{display:inline;font-size:12px;font-weight:500;margin-left:3px;color:inherit}
+.quick-name{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;text-align:left}
+.matrix-scroll .qr-chip{width:100%;height:27px;padding:0 5px;font-size:12px}
+.cell-pay{margin:4px 0 3px}
+.dialog.qr-pick{width:min(820px,calc(100vw - 24px));max-width:none;max-height:min(760px,84dvh);margin:9dvh auto auto;padding:0;border:0;background:#fff;color:var(--ink);overflow:hidden;font-size:14.5px}
+.dialog.qr-pick[open]{display:flex;flex-direction:column}
+.qr-pick::backdrop{background:#0f23338c}
+.qr-pick>header{display:flex;align-items:center;gap:12px;flex:none;position:static;padding:15px 20px;border-bottom:1px solid var(--edge)}
+.qr-pick>header>div{flex:1;min-width:0}.qr-pick>header h2{margin:0}.qr-pick>header p{margin:2px 0 0;font-size:13.5px;overflow-wrap:anywhere}
+.qp-icon{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:10px;background:var(--accent-soft);color:var(--accent-dark)}
+.qp-body{flex:1 1 auto;min-height:0;overflow:auto;display:grid;align-content:start;gap:12px;padding:16px 20px;background:var(--well)}
+.qp-body p{margin:0}
+.qp-added,.qp-note{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 14px;border:1px solid #a9d8ca;border-radius:9px;background:#e6f7f1;color:#0b5b50}
+.qp-added>span,.qp-note>span{flex:1 1 200px}.qp-added svg{flex:none}
+.qp-note{border-color:#eccb7a;background:#fff8e6;color:#5f4300}
+.qp-msg{color:#0a6b5e;font-weight:600}
+.qp-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;font-size:15px}
+.qp-head input{flex:0 1 300px;min-width:0;min-height:38px;padding:7px 11px;border:1px solid #b5c5d4;border-radius:8px;background:#fff}
+.qp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:12px}
+.qp-cardwrap{position:relative;display:grid}
+.qp-card{position:relative;display:flex;flex-direction:column;gap:2px;padding:10px;border:1px solid #cfdbe6;border-radius:11px;background:#fff;cursor:pointer;overflow-wrap:anywhere;line-height:1.35}
+.qp-card:hover{border-color:#7fb5ab}
+.qp-card.is-on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent);background:#f3fbf9}
+.qp-card:focus-within:has(:focus-visible){outline:3px solid #79ae7a;outline-offset:3px}
+.qp-card>input[type=radio]{position:absolute;top:18px;left:18px;width:20px;height:20px;margin:0;accent-color:var(--accent);z-index:1}
+.qp-card>input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.qp-photo{display:block;height:132px;margin-bottom:6px;border-radius:7px;background:#eef3f7;overflow:hidden}
+.qp-photo img{display:block;width:100%;height:100%;object-fit:contain}
+.qp-card small,.qp-when{font-size:13px;color:var(--soft-ink)}
+.qp-card em{align-self:flex-start;margin-top:4px;padding:2px 8px;border-radius:99px;background:#d8f2ea;color:#075d54;font-style:normal;font-size:12px;font-weight:600}
+.qp-card em.quiet{background:#edf2f7;color:#3c5368}
+.qp-zoom{position:absolute;top:15px;right:15px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid #cfdbe6;border-radius:8px;background:#fffffff0;color:#24405a}
+.qp-zoom:hover{border-color:var(--accent)}
+.qp-upload{align-items:center;justify-content:center;gap:4px;min-height:190px;border:2px dashed #9cc9c1;background:#fbfefd;color:var(--accent-dark);text-align:center}
+.qp-upload.is-busy{opacity:.65}
+.qp-plus{display:grid;place-items:center;width:44px;height:44px;margin-bottom:4px;border-radius:50%;background:var(--accent-soft)}
+.qr-pick>footer,.qr-pick>footer>form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 14px}
+.qr-pick>footer{flex:none;justify-content:flex-start;padding:13px 20px;border-top:1px solid var(--edge);background:#fff}
+.qr-pick>footer>form{flex:1;margin:0;padding:0}
+.qp-say{flex:1 1 190px;min-width:0;align-self:center;overflow-wrap:anywhere}.qp-say b,.qp-say small{display:block}.qp-say small{color:var(--soft-ink)}
+.qr-pick footer label{display:grid;gap:3px;font-size:13px;font-weight:560;color:var(--soft-ink)}
+.qr-pick footer input{width:150px;min-height:42px;padding:8px 11px;border:1px solid #8fb5ae;border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:17px;font-weight:650;text-align:right}
+.qr-pick footer .qp-more input{font-size:14px;font-weight:500;width:100%}
+.qr-pick footer .primary{min-height:42px}
+.qr-pick kbd{font:inherit;font-size:11px;opacity:.85;border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:4px}
+.qp-wide{flex:1 0 100%}.qp-more{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.qp-foot{color:var(--soft-ink)}.dialog .qp-foot .textbtn{min-height:0;padding:0;margin-left:6px}
+.qp-large{position:absolute;inset:0;z-index:3;display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;gap:12px;padding:16px;background:#fff}
+.qp-large img{max-width:100%;max-height:100%;min-height:0;object-fit:contain}
+@media(max-width:640px){.dialog.qr-pick{width:100vw;height:100dvh;max-height:none;margin:0;max-width:100vw;border-radius:0}.qr-pick>header,.qp-body,.qr-pick>footer{padding-inline:14px}
+ .qp-grid{grid-template-columns:1fr 1fr;gap:10px}.qp-photo{height:104px}.qp-upload{min-height:150px}.qp-zoom{width:40px;height:40px;top:12px;right:12px}
+ .qr-pick>footer>label{flex:1 1 100px}.qr-pick footer input{width:100%}.qr-pick>footer>.primary{flex:1 1 130px;justify-content:center}.qr-pick kbd{display:none}.qp-say{flex-basis:100%}.qr-chip{min-height:40px}}
 .dialog .matrix-tools{position:static}
 
 /* One table for a sheet under checking: each expense once. */

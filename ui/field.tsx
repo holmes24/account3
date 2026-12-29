@@ -44,11 +44,11 @@ const teamPlates=(x:any)=>Object.values(x.days||{}).reduce((n:number,v:any)=>n+d
 const sumEntries=(list:any[])=>list.reduce((n,x)=>n+Math.round(Number(x.amount||0)*100),0)/100;
 
 /* A phone photo is 4 to 8 MB. Reading size is enough and goes quickly on a weak signal. */
-async function shrink(file:File):Promise<File>{
- if(!file.type.startsWith('image/')||file.size<600_000)return file;
+async function shrink(file:File,side=2000):Promise<File>{
+ if(!file.type.startsWith('image/')||file.size<(side<2000?250_000:600_000))return file;
  try{
   const img=await createImageBitmap(file,{imageOrientation:'from-image'} as any);
-  const k=Math.min(1,2000/Math.max(img.width,img.height));
+  const k=Math.min(1,side/Math.max(img.width,img.height));
   const canvas=document.createElement('canvas');canvas.width=Math.round(img.width*k);canvas.height=Math.round(img.height*k);
   canvas.getContext('2d')!.drawImage(img,0,0,canvas.width,canvas.height);
   const blob:Blob|null=await new Promise(done=>canvas.toBlob(done,'image/jpeg',.85));
@@ -181,10 +181,19 @@ function Easy({h,reload,flip}:any){
 function CheckPhoto({h}:any){
  const [x,X]=useState<Snap|null>(snap),[url,U]=useState(''),[busy,B]=useState(false),[err,E]=useState(''),[done,D]=useState('');
  const sheet=x?.kind==='wage'||x?.kind==='expense',choices=(x?.kind==='wage'?h.weeks:h.periods).slice(0,2);
- // A sheet is usually sent just after its dates end, so in the first days the earlier dates are chosen.
- const days=(a:string,b:string)=>Math.round((at(b).getTime()-at(a).getTime())/864e5);
- const [amount,Amount]=useState('');
- const [pick,P]=useState(days(choices[0][0],h.today)<3?1:0),[ulb,Ulb]=useState(h.ulb||h.my_ulbs[0]||'');
+ const [amount,Amount]=useState(''),[ulb,Ulb]=useState(h.ulb||h.my_ulbs[0]||'');
+ // The dates are read from the photo. Until then, or when they are not clear, none is chosen: a wrong date is worse than one more tap.
+ const [dates,Dt]=useState<string[]|null>(null),[found,Fd]=useState<string[]|null>(null),[other,O]=useState(false),[look,L]=useState<'wait'|'read'|'pick'>('wait');
+ const touched=useRef(false),choose=(p:string[]|null,o=false)=>{touched.current=true;Dt(p);O(o)};
+ const same=(a:any,b:any)=>!!a&&!!b&&a.join()===b.join();
+ useEffect(()=>{
+  if(!x||x.kind!=='wage'&&x.kind!=='expense')return;
+  let live=true;touched.current=false;Dt(null);Fd(null);O(false);L('wait');
+  const end=(p:string[]|null)=>{if(!live)return;live=false;clearTimeout(late);Fd(p);L(p?'read':'pick');if(p&&!touched.current)Dt(p)};
+  const late=setTimeout(()=>end(null),30000);
+  (async()=>{try{const d=new FormData();d.set('kind',x.kind);d.set('file',await shrink(x.file,1600));end((await api('sheet-dates',d)).period)}catch{end(null)}})();
+  return()=>{live=false;clearTimeout(late)};
+ },[x]);
  useEffect(()=>{if(!x){replace('/');return}const u=URL.createObjectURL(x.file);U(u);return()=>URL.revokeObjectURL(u)},[x]);
  if(!x)return null;
  const leave=()=>{snap=null;replace('/')};
@@ -194,7 +203,7 @@ function CheckPhoto({h}:any){
    const d=new FormData();d.set('file',await shrink(x.file));let r:any;
    if(x.kind==='bill')r=await api('bills',d);
    else if(x.kind==='qr'){d.set('date',h.today);d.set('key',x.key);d.set('amount',amount);r=await api('qr',d)}
-   else{d.set('kind',x.kind);d.set('period_start',choices[pick][0]);d.set('period_end',choices[pick][1]);d.set('ulb',ulb);r=await api('paper',d)}
+   else{d.set('kind',x.kind);d.set('period_start',dates![0]);d.set('period_end',dates![1]);d.set('ulb',ulb);r=await api('paper',d)}
    const text=t(r.duplicate?'ez_dup':'ez_sent');D(text);speak(text);
   }catch(e){E(e instanceof NoNet?t('ez_keep'):say(e));if(e instanceof NoNet)speak(t('ez_keep'))}finally{B(false)}
  };
@@ -204,10 +213,14 @@ function CheckPhoto({h}:any){
   <main className={x.kind==='bill'?'':'withAsk'}>{url&&<img className="easyPhoto" src={url} alt={t('ez_'+x.kind)}/>}
    <div className="easyAsk"><h2>{t('ez_clear')}</h2><Listen text={t('ez_clear')+' '+t('ez_send')+', '+t('ez_again')}/></div>
    {x.kind==='qr'&&<label className="f">{t('ez_much')}<span className="rupee"><i>₹</i><input inputMode="decimal" placeholder="0" value={amount} onChange={e=>Amount(money(e.target.value))}/></span></label>}
-   {sheet&&<><h2>{t(x.kind==='wage'?'which_week':'which_period')}</h2><div className="choices">{choices.map((p:string[],i:number)=><button type="button" key={p[0]} aria-pressed={pick===i} onClick={()=>P(i)}><b>{span(p[0],p[1])}</b><small>{x.kind==='wage'?t(i?'last_week':'this_week'):i?'':t('now_period')}</small></button>)}</div>
+   {sheet&&<><h2>{t(x.kind==='wage'?'which_week':'which_period')}</h2><p className={'dateNote '+look} role="status">{t(look==='wait'?'ez_dates_wait':look==='read'&&same(dates,found)?'ez_dates_check':'ez_dates_pick')}</p>
+    <div className="choices">{found&&!choices.some((p:string[])=>same(p,found))&&<button type="button" className="wide" aria-pressed={!other&&same(dates,found)} onClick={()=>choose(found)}><b>{span(found[0],found[1])}{found[1].slice(0,4)!==h.today.slice(0,4)?' '+found[1].slice(0,4):''}</b><small>{t('ez_dates_read')}</small></button>}
+     {choices.map((p:string[],i:number)=><button type="button" key={p[0]} aria-pressed={!other&&same(dates,p)} onClick={()=>choose(p)}><b>{span(p[0],p[1])}</b><small>{same(p,found)?t('ez_dates_read'):x.kind==='wage'?t(i?'last_week':'this_week'):i?'':t('now_period')}</small></button>)}
+     <button type="button" className="wide" aria-pressed={other} onClick={()=>choose(['',''],true)}><b>{t('other_dates')}</b></button></div>
+    {other&&dates&&<div className="two gap"><label className="f">{t('from')}<input type="date" max={h.today} value={dates[0]} onChange={e=>choose([e.target.value,dates[1]&&dates[1]>=e.target.value?dates[1]:''],true)}/></label><label className="f">{t('to')}<input type="date" min={dates[0]} value={dates[1]} onChange={e=>choose([dates[0],e.target.value],true)}/></label></div>}
     {x.kind==='wage'&&(h.my_ulbs.length!==1||!ulb)&&<><h2>{t('which_ulb')}</h2><Town h={h} value={ulb} set={Ulb}/></>}</>}
   </main>
-  <footer className="foot"><Warn>{err}</Warn><div className="easyActs"><button className="btn main easySend" disabled={busy||(x.kind==='wage'&&!ulb.trim())} onClick={send}>{busy?t('ez_wait'):<><Check size={26}/>{t('ez_send')}</>}</button>
+  <footer className="foot"><Warn>{err}</Warn><div className="easyActs"><button className="btn main easySend" disabled={busy||(sheet&&!(dates&&dates[0]&&dates[1]))||(x.kind==='wage'&&!ulb.trim())} onClick={send}>{busy?t('ez_wait'):<><Check size={26}/>{t('ez_send')}</>}</button>
    {!busy&&<Pick label={t('ez_again')} camera accept="image/*" onFiles={(f:File[])=>{snap={...x,file:f[0],key:uid()};X(snap);E('')}}/>}</div></footer></div>;
 }
 

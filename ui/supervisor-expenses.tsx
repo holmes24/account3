@@ -5,7 +5,7 @@ import {ActionBar,STEP_NAME,Steps,useReview} from './process';
 import {STAGE} from './hub';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
-import {ChevronLeft,ChevronRight,MessageCircle,Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
+import {ChevronLeft,ChevronRight,MessageCircle,Search,Plus,Check,QrCode,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal,FIN,PAYERS} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
@@ -159,13 +159,45 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
  const each=(day:any,render:any)=>day.items.map(({l,i}:any)=><div className="day-entry" key={key(l)}>{day.items.length>1&&<small>{nameOf(l,i)}</small>}{render(l,i)}</div>);
  const [choosing,choose]=useState<any>(null);
  /* The QR is added: the next Enter saves the lines. A key held down from adding must not save by itself. */
- function afterQr(c:string){
-  const save=!expanded&&Array.from(matrix.current?.closest('[role=dialog]')?.querySelectorAll<HTMLButtonElement>('button')||[]).find(b=>!b.disabled&&b.textContent?.trim()==='Save expense lines');
+ const chipOf=(c:string,of:any)=>Array.from(matrix.current?.querySelectorAll<HTMLElement>('.qr-chip')||[]).find(x=>x.dataset.head===c&&x.dataset.line===String(of));
+ function afterQr(c:string,of:any){
+  // The bar at the bottom stays in view, so saving from there does not lose the place on the sheet.
+  const save=!expanded&&matrix.current?.closest('[role=dialog]')?.querySelector<HTMLButtonElement>('.actionbar button[data-save]:not(:disabled)');
   if(save){
    const held=(e:KeyboardEvent)=>{if(e.repeat)e.preventDefault()};
    save.addEventListener('keydown',held);save.addEventListener('blur',()=>save.removeEventListener('keydown',held),{once:true});
-   save.focus();
-  }else Array.from(matrix.current?.querySelectorAll<HTMLElement>('.pick-qr')||[]).find(x=>x.dataset.head===c)?.focus();
+   save.focus({preventScroll:true});
+  }else chipOf(c,of)?.focus();
+ }
+ /** The one QR button. It says "Add QR", or what the company already paid. Quick entry and Full sheet both use it. */
+ function qrButton(l:any,c:string){
+  if(!supervisor)return null;
+  const paid=l.details?.category_qr?.[c],ids=[...(l.qr_links?.[c]||[]).map((r:any)=>r.id),...Object.keys(l.qr_picks?.[c]||{})],on=Number(paid)>0;
+  const name=ids.length===1?'QR #'+ids[0]:ids.length?ids.length+' QRs':'No photo';
+  return <button className={'qr-chip'+(on?ids.length?' is-paid':' is-plain':'')} type="button" data-head={c} data-line={key(l)} disabled={!(Number(l.amounts?.[c])>0)} title={on?'See or change what the company paid':'Choose or upload the QR the company paid'}
+   aria-label={on?`Change QR for ${c}: ${inr(paid)}, ${name}`:undefined} onClick={()=>choose({line:key(l),head:c})}>
+   {on&&ids.length?<Check size={14}/>:<QrCode size={14}/>}{on?<span>{inr(paid)} <small>{name}</small></span>:'Add QR'}</button>;
+ }
+ function setPaid(l:any,i:number,c:string,choice:string,value:string){
+  const details=l.details||{},qr={...details.category_qr},by={...details.category_modes};
+  if(value)qr[c]=value;else delete qr[c];
+  if(choice&&!/company/i.test(choice))by[c]=choice;else delete by[c];
+  const qr_picks={...l.qr_picks};
+  delete qr_picks[c];
+  upd(i,{qr_picks,qr_manual:{...l.qr_manual,[c]:undefined},details:{...details,category_qr:qr,category_modes:by}});
+ }
+ const picking=!readonly&&supervisor&&choosing?lines.findIndex((l:any)=>key(l)===choosing.line&&choosing.head in (l.amounts||{})):-1;
+ function qrPicker(l:any,i:number,c:string){
+  return <PaymentPicker key={key(l)+c} lines={lines} supervisor={supervisor} ulb={ulb} category={c} period={period} line={l}
+   typed={(value:string)=>setPaid(l,i,c,'',value)}
+   close={()=>{choose(null);requestAnimationFrame(()=>chipOf(c,key(l))?.focus())}} apply={(parts,paid,manual,done)=>{
+    const qr_picks={...l.qr_picks},category_qr={...l.details?.category_qr},category_modes={...l.details?.category_modes};
+    if(Object.keys(parts).length)qr_picks[c]=parts;else delete qr_picks[c];
+    if(paid)category_qr[c]=paid;else delete category_qr[c];
+    delete category_modes[c];
+    upd(i,{qr_picks,qr_manual:{...l.qr_manual,[c]:manual},details:{...l.details,category_qr,category_modes}});
+    if(done){choose(null);requestAnimationFrame(()=>afterQr(c,key(l)))}
+   }}/>;
  }
  const chosen=current?Object.keys(current.amounts):[];
  function addHead(c:string){
@@ -208,14 +240,9 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
   const company=modes.find((m:string)=>/company/i.test(m));
   const mode=Number(paid)>0?company:details.category_modes?.[c]||'';
   const partial=Number(paid)>0&&Number(balance(l.amounts[c],details.cuts?.[c],paid))>0;
-  function change(choice:string,value:string){
-   const qr={...details.category_qr},by={...details.category_modes};
-   if(value)qr[c]=value;else delete qr[c];
-   if(choice&&choice!==company)by[c]=choice;else delete by[c];
-   const qr_picks={...l.qr_picks};
-   delete qr_picks[c];
-   upd(i,{qr_picks,qr_manual:{...l.qr_manual,[c]:undefined},details:{...details,category_qr:qr,category_modes:by}});
-  }
+  const change=(choice:string,value:string)=>setPaid(l,i,c,choice===company?'':choice,value);
+  // Full sheet has narrow boxes. Once the company paid, one button says it all.
+  if(!compact&&supervisor&&Number(paid)>0)return <div className="cell-pay">{qrButton(l,c)}</div>;
   return <div className={'expense-payment'+(Number(paid)>0?' is-qr':'')}>
     <select title={c+" · Who paid"} aria-label={c+' who paid, line '+(i+1)} disabled={!l.amounts[c]&&!paid} value={partial?'split':mode} onChange={e=>{
      const m=e.target.value;
@@ -227,7 +254,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
      {modes.map((m:string)=><option key={m} value={m}>{m===company?'Company QR':/^own/i.test(m)?'Own QR / UPI':shortMode(m)}</option>)}
      {mode&&!modes.includes(mode)&&<option value={mode}>{mode}</option>}
     </select>
-   <label title="Enter the amount paid by company QR. Leave blank for no QR payment."><span>{compact?'Company QR':'QR ₹'}</span><input disabled={!l.amounts[c]&&!paid} className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={paid} onChange={e=>change(mode,e.target.value.trim())}/></label>
+   {!compact&&supervisor?qrButton(l,c):<label title="Enter the amount paid by company QR. Leave blank for no QR payment."><span>{compact?'Company QR':'QR ₹'}</span><input disabled={!l.amounts[c]&&!paid} className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={paid} onChange={e=>change(mode,e.target.value.trim())}/></label>}
   </div>;
  }
  const [pasteNote,pasteMsg]=useState('');
@@ -328,10 +355,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
       const problem=paymentIssue(current,c);
       return <div className="quick-expense" key={c}>
        <div className="quick-fields">
-        <strong>{c}{supervisor&&<button className="textbtn pick-qr" type="button" data-head={c} onClick={()=>choose(choosing?.line===key(current)&&choosing?.head===c?null:{line:key(current),head:c})}>
-         {Object.keys(current.qr_picks?.[c]||{}).length?'Change QR':'Select QR'}</button>}
-         {Object.entries<any>(current.qr_picks?.[c]||{}).map(([id,v])=><small key={'new'+id} className="qr-linked">QR #{id} · {inr(v?.amount??v)} · not saved yet</small>)}
-         {current.qr_links?.[c]?.map(r=><small key={r.id} className="qr-linked">QR #{r.id} · {inr(r.amount)}</small>)}</strong>
+        <div className="quick-name"><strong>{c}</strong>{qrButton(current,c)}</div>
         <label><span>Amount (₹)</span>{claim(current,index,c)}</label>
         {deduction(current,index,c)}
         {paymentFields(current,index,c)}
@@ -339,15 +363,6 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
         <button type="button" className="remove-head" title={'Remove '+c} aria-label={'Remove '+c} onClick={()=>removeHead(c)}><X size={16}/></button>
        </div>
 
-       {supervisor&&choosing?.line===key(current)&&choosing.head===c&&<PaymentPicker lines={lines} supervisor={supervisor} ulb={ulb} category={c} period={period} line={current}
-        close={()=>choose(null)} apply={(parts,paid,manual,done)=>{
-         const qr_picks={...current.qr_picks},category_qr={...current.details?.category_qr},category_modes={...current.details?.category_modes};
-         if(Object.keys(parts).length)qr_picks[c]=parts;else delete qr_picks[c];
-         if(paid)category_qr[c]=paid;else delete category_qr[c];
-         delete category_modes[c];
-         upd(index,{qr_picks,qr_manual:{...current.qr_manual,[c]:manual},details:{...current.details,category_qr,category_modes}});
-         if(done){choose(null);requestAnimationFrame(()=>afterQr(c))}
-        }}/>}
        {(KM_CATS.includes(c)||QTY_CATS.includes(c))&&<div className="quick-extra">{renderDetails(current,index,c)}</div>}
       </div>;
      })}
@@ -388,6 +403,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
       {footer('To pay supervisor',toPay)}</>}</tfoot>
    </table>
   </div>}
+  {picking>=0&&qrPicker(lines[picking],picking,choosing.head)}
   {!readonly&&<>
   {paymentError(lines)&&<p role="alert" className="error">{paymentError(lines)}</p>}
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
@@ -640,7 +656,7 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  // While a sheet is with this person for checking, its bills are corrected in the Checking part of the sheet.
  const rv=useReview('expense',id,s?.version),review=s?.pay?.status==='Submitted'?rv.d:null;
  const proposed=Object.keys(review?.proposal||{}).length>0;
- const canCorrect=canWrite&&!!review?.can?.check&&review.editable?.length>0&&!proposed;
+ const canCorrect=canWrite&&!!review?.turn&&!!review?.can?.check&&review.editable?.length>0&&!proposed;
  const [fixes,Fixes]=useState<any>({}),[fixError,FixError]=useState(''),[fixing,Fixing]=useState(false),[closed,Closed]=useState(0);
  const same=(a:any,b:any)=>[...new Set([...Object.keys(a||{}),...Object.keys(b||{})])].every(c=>String(a?.[c]||'')===String(b?.[c]||''));
  const setFix=(l:any,p:any)=>{FixError('');Fixes((all:any)=>{const next={...all};
@@ -675,7 +691,7 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  function forgetDraft(){Backup(null);Cached(false);try{sessionStorage.removeItem(draftKey)}catch{}}
  const [lineFilter,setLineFilter]=useState(initialLines);
  const billPicker=React.useRef<HTMLInputElement>(null);
- const [billActive,setBillActive]=useState(false),[dirty,setDirty]=useState(false);
+ const [billActive,setBillActive]=useState(false),[saving,Saving]=useState(false),[dirty,setDirty]=useState(false);
  const [notice,notify]=useState('');
  useEffect(()=>setDirty(false),[s]);
  const [e2,E2]=useState('');
@@ -694,7 +710,8 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  const visibleLines=lineFilter==='flagged'?exceptions:lineFilter==='bills_awaited'?pendingBills:reviewedLines;
  const startEdit=()=>Ed({h:{period_start:s.period_start,period_end:s.period_end,submitted_on:s.submitted_on,name:s.name,phone:s.phone,ulb:s.ulb,pc_name:s.pc_name,note:s.note,reason:''},lines:s.lines.map((l:any)=>({...l,key:l.id}))});
  const saveEdit=async()=>{E2('');try{await api('supervisor-expenses/'+id,{...edit.h,version:s.version,lines:cleanLines(edit.lines)});Ed(null);await load();changed()}catch(x:any){E2(x.message)}};
- const saveLines=async()=>{LineError('');try{await api('supervisor-expenses/'+id,{period_start:s.period_start,period_end:s.period_end,submitted_on:s.submitted_on,name:s.name,phone:s.phone,ulb:s.ulb,pc_name:s.pc_name,note:s.note,reason:'Edited expense lines directly',version:s.version,lines:cleanLines(draftLines||s.lines)});forgetDraft();await load();changed()}catch(x:any){LineError(x.message)}};
+ const undoLines=()=>{forgetDraft();DraftLines(s.lines);setDirty(false);LineError('')};
+ const saveLines=async()=>{if(saving)return;LineError('');Saving(true);try{await api('supervisor-expenses/'+id,{period_start:s.period_start,period_end:s.period_end,submitted_on:s.submitted_on,name:s.name,phone:s.phone,ulb:s.ulb,pc_name:s.pc_name,note:s.note,reason:'Edited expense lines directly',version:s.version,lines:cleanLines(draftLines||s.lines)});forgetDraft();await load();changed()}catch(x:any){LineError(x.message)}finally{Saving(false)}};
  // The steps at the top and the bar at the bottom: where the sheet is, and the one thing to do now.
  const again=async()=>{await load();changed()};
  const act=(action:string)=>async(note='')=>{await api(`supervisor-expenses/${id}/action`,{action,note,version:s.version});await again()};
@@ -702,7 +719,8 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  const state=s.pay?.status==='Approved'&&(s.pay.state==='Paid'||settled)?'Paid':s.pay?.status||'Draft';
  const minus=Number(s.settlement?.excess)>0,payer=canWrite&&PAYERS.includes(user?.role),toPay=()=>document.getElementById('sheet-pay')?.scrollIntoView({behavior:'smooth',block:'start'});
  const lastPaid=(s.pay?.payments||[]).filter((x:any)=>!x.reversed).slice(-1)[0];
- const actions=<ActionBar fix={canCorrect?{count:fixCount,error:fixError,busy:fixing,save:saveFixes,undo:()=>{Fixes({});FixError('');Closed(n=>n+1)}}:null} rv={rv} user={user} state={state} changed={again}
+ const actions=<ActionBar fix={canCorrect?{count:fixCount,error:fixError,busy:fixing,save:saveFixes,undo:()=>{Fixes({});FixError('');Closed(n=>n+1)}}
+   :drafting&&dirty&&!edit?{count:1,title:'Your changes are not saved yet',text:cached?'They are kept in this tab. Save them to update the sheet.':'Save them to update the sheet.',label:'Save now',error:lineError,busy:saving||invalidLines(draftLines||s.lines),working:saving,save:saveLines,undo:undoLines}:null} rv={rv} user={user} state={state} changed={again}
   send={canWrite&&state==='Draft'?{why:dirty?'Press “Save expense lines” first.':s.pay.blockers.join(' '),run:act('Submit')}:null}
   approve={user?.role==='Signatory'?{label:minus?`Approve (nothing to pay, supervisor owes ${inr(s.settlement.excess)})`:`Approve ${inr(s.checks?.payable_total)}`,run:act('Approve')}:null}
   pay={payer&&user?.duties?.pay&&state==='Approved'?{amount:inr(s.pay.balance),run:toPay}:null}
@@ -752,7 +770,7 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
     {drafting&&exceptions.length>0&&<div className="wb-note warn checkbox-list" role="note"><b>{exceptions.length} line{exceptions.length===1?' needs':'s need'} checking</b><ul>{exceptions.map(({l,real}:any)=><li key={l.id}><b>{ddmmyyyy(l.date)} · {Object.entries(l.amounts).map(([c,v]:any)=>`${c} ${inr(v)}`).join(', ')}</b>{l.description?` (${l.description})`:''}: {real.map((f:string)=>{const only=Object.keys(l.amounts);return only.length===1&&f.startsWith(only[0]+': ')?f.slice(only[0].length+2).replace(/^./,c=>c.toUpperCase()):f}).join(' ')}</li>)}</ul>Nothing is cut by itself. To cut an amount, type it in the Less box under that amount.{s.checks.provisional?' Some limits are still waiting for the Signatory under Expense limits.':''}</div>}
     {s.overlaps?.length>0&&<Note kind="warn"><b>{s.name} has another sheet for overlapping dates: {s.overlaps.map((o:any)=>`${ddmmyyyy(o.period_start)} to ${ddmmyyyy(o.period_end)}`).join(', ')}.</b> Merge them below so the same expenses are not paid twice.</Note>}
     {s.note&&<Note>{s.note}</Note>}
-    {!team&&(drafting||(user?.role==='Accounts'&&s.pay?.status==='Submitted'))&&!!(s.qr_inbox?.pending||s.qr_inbox?.unallocated)&&<Note kind="warn">{[s.qr_inbox.pending&&`${s.qr_inbox.pending} shop QR${s.qr_inbox.pending===1?' is':'s are'} not paid yet`,s.qr_inbox.unallocated&&`${inr((s.qr_inbox.unallocated/100).toFixed(2))} paid by QR is not on a sheet yet`].filter(Boolean).join(', and ')} for these dates. {drafting?'Press “Select QR” beside the expense it was for.':'Open QR payments to link them.'}</Note>}
+    {!team&&(drafting||(user?.role==='Accounts'&&s.pay?.status==='Submitted'))&&!!(s.qr_inbox?.pending||s.qr_inbox?.unallocated)&&<Note kind="warn">{[s.qr_inbox.pending&&`${s.qr_inbox.pending} shop QR${s.qr_inbox.pending===1?' is':'s are'} not paid yet`,s.qr_inbox.unallocated&&`${inr((s.qr_inbox.unallocated/100).toFixed(2))} paid by QR is not on a sheet yet`].filter(Boolean).join(', and ')} for these dates. {drafting?'Press “Add QR” beside the expense it was for.':'Open QR payments to link them.'}</Note>}
     {drafting&&<ReceiptChecks lines={s.lines}/>}
     <div className="auditFilter"><h3>Expense lines</h3><div role="group" aria-label="Filter expense lines">{[['all','All lines',reviewedLines.length],['flagged','To check',exceptions.length],['bills_awaited','Bills to come',pendingBills.length]].map(([key,label,count])=><button key={key} className="soft" aria-pressed={lineFilter===key} onClick={()=>setLineFilter(key)}>{label} ({count})</button>)}
       {canWrite&&s.pay?.status==='Draft'&&<button type="button" className="soft" disabled={billActive} onClick={()=>dirty?notify("Save expense lines before uploading a bill."):billPicker.current?.click()}><Upload size={14}/>Upload bill</button>}
@@ -768,8 +786,8 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
        <button className="soft small" onClick={()=>updateLines(backup)}>Restore edits</button>
        <button className="textbtn" onClick={forgetDraft}>Discard backup</button></div>}
      <LinesGrid supervisor={s.supervisor} ulb={s.ulb} heads={opts.form_heads} lines={draftLines||s.lines} set={updateLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
-     <ErrorText e={lineError}/><div className="row gap mt"><button className="primary" disabled={invalidLines(draftLines||s.lines)} onClick={saveLines}>Save expense lines</button>{dirty&&<><small role="status">{cached?'Draft kept in this tab · Save to update the sheet':'Unsaved edits'}</small>
-     <button type="button" className="textbtn" onClick={()=>{forgetDraft();DraftLines(s.lines);setDirty(false);LineError('')}}>Undo unsaved edits</button></>}</div></div>
+     <div className="row gap mt"><button className="primary" disabled={saving||invalidLines(draftLines||s.lines)} onClick={saveLines}>Save expense lines</button>{dirty&&<><small role="status">{cached?'Draft kept in this tab · Save to update the sheet':'Unsaved edits'}</small>
+     <button type="button" className="textbtn" onClick={undoLines}>Undo unsaved edits</button></>}</div></div>
      {(s.lines||[]).length>0&&<details className="mt" open={(s.lines||[]).some((l:any)=>l.details?.bill_faulty||l.details?.narration)}><summary><b>Bill checks: mark a bill faulty or add a narration</b> <span className="muted small">(saved lines only: press Save expense lines first if you changed anything above; amounts are not changed here)</span></summary>
       <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Description</th><th className="num">Total</th><th>Bill check</th></tr></thead><tbody>
        {(s.lines||[]).map((l:any)=><tr key={l.id}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}</td><td className="num">{inr(l.total)}</td><td><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite} changed={async()=>{await load();changed()}}/></td></tr>)}
@@ -1184,7 +1202,8 @@ function PaperPhoto({bill}:any){
 function PhotoSheet({b,opts,changed,close}:any){
  const [d,D]=useState<any>(null),[err,E]=useState('');
  const [entries,set]=useState<any[]>([]);
- const read=async(again=false)=>{E('');D(null);try{const x=await api(`supervisor-submissions/photo-sheet/${b.id}${again?'?again=true':''}`);D(x);set(x.rows.length?x.rows.map((r:any)=>({paid:'me',...r})):[{date:'',category:'',amount:'',paid:'me'}])}catch(x:any){E(x.message)}};
+ const [dates,Dates]=useState([b.guess.period_start,b.guess.period_end]);
+ const read=async(again=false)=>{E('');D(null);try{const x=await api(`supervisor-submissions/photo-sheet/${b.id}${again?'?again=true':''}`);D(x);Dates([x.start,x.end]);set(x.rows.length?x.rows.map((r:any)=>({paid:'me',...r})):[{date:'',category:'',amount:'',paid:'me'}])}catch(x:any){E(x.message)}};
  useEffect(()=>{void read()},[]);
  const update=(i:number,p:any)=>set(entries.map((x,j)=>i===j?{...x,agrees:false,seen:true,...p}:x));
  const ours=(x:any)=>d.recorded.find((r:any)=>r.date===x.date&&r.category===x.category);
@@ -1192,11 +1211,13 @@ function PhotoSheet({b,opts,changed,close}:any){
  const missing=d?d.recorded.filter((r:any)=>!entries.some(x=>x.date===r.date&&x.category===r.category)):[];
  const total=entries.reduce((n,x)=>n+Number(x.amount||0),0);
  const bad=entries.filter(x=>!x.date||!x.category||!(Number(x.amount)>0)).length;
- return <Modal wide title={`Check this sheet: ${b.sup_name}`} sub={`${ddmmyyyy(b.guess.period_start)} to ${ddmmyyyy(b.guess.period_end)}. Compare every line with the photo and correct it. Handwriting is often misread.`} onClose={close}>
+ return <Modal wide title={`Check this sheet: ${b.sup_name}`} sub={`${ddmmyyyy(d?.start||dates[0])} to ${ddmmyyyy(d?.end||dates[1])}. Compare every line with the photo and correct it. Handwriting is often misread.`} onClose={close}>
   <div className="photosheet">
    <PaperPhoto bill={b.id}/>
    <div className="ps-lines">{!d&&!err&&<p role="status">Reading the sheet. You can close this and carry on. It will be under “Uploaded supervisor sheets”.</p>}<ErrorText e={err}/>
     {d&&<>{d.notes.map((n:string)=><Note key={n} kind="warn">{n}</Note>)}
+    {b.status!=='With sheet'&&<div className="row gap wrap"><L label="Sheet from"><input type="date" value={dates[0]} onChange={e=>Dates([e.target.value,dates[1]])}/></L><L label="Sheet to"><input type="date" min={dates[0]} value={dates[1]} onChange={e=>Dates([dates[0],e.target.value])}/></L>
+     {(dates[0]!==d.start||dates[1]!==d.end)&&<Busy label="Use these dates" disabled={!dates[0]||!dates[1]||dates[1]<dates[0]} confirm="Use these dates? The photo is read again, which takes about a minute. Your corrections here are replaced." run={async()=>{await api('supervisor-submissions/photo-sheet/'+b.id+'/dates',{period_start:dates[0],period_end:dates[1]});await read()}}/>}</div>}
     <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Expense</th><th>On the sheet ₹</th><th className="num">Our record</th><th>Paid by</th><th></th></tr></thead><tbody>{entries.map((x,i)=>{const o=ours(x);return <tr key={i}>
      <td><input aria-label="Expense date" type="date" min={d.start} max={d.end} value={x.date} onChange={e=>update(i,{date:e.target.value})}/></td>
      <td><select aria-label="Expense category" value={x.category} onChange={e=>update(i,{category:e.target.value})}><option value="">Choose…</option>{opts.categories.map((c:string)=><option key={c}>{c}</option>)}</select></td>

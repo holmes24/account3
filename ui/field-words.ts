@@ -78,6 +78,8 @@ export const WORDS:Record<string,[string,string]>={
  ez_wage:['Wage sheet','मज़दूरी शीट'], ez_wage_sub:['Photo of the paper sheet','कागज़ की शीट की फ़ोटो'],
  ez_expense:['Expense sheet','खर्च शीट'], ez_expense_sub:['Photo of the paper sheet','कागज़ की शीट की फ़ोटो'],
  ez_ask:['What do you want to send?','आपको क्या भेजना है?'], ez_gallery:['From phone','फ़ोन से'],
+ ez_dates_read:['Read from the sheet','शीट से पढ़ी गई'], ez_dates_wait:['Reading the dates on the sheet…','शीट की तारीखें पढ़ रहे हैं…'],
+ ez_dates_check:['We read these dates from the sheet. Check them.','ये तारीखें शीट से पढ़ी हैं। देख लें कि सही हैं।'], ez_dates_pick:['Choose the dates written on the sheet.','शीट पर लिखी तारीखें चुनें।'],
  ez_clear:['Can you read it clearly?','क्या फ़ोटो साफ़ दिख रही है?'], ez_send:['Send','भेजें'], ez_again:['Take again','फिर से लें'],
  ez_sent:['Sent','भेज दिया'], ez_sent_sub:['Accounts have received it.','अकाउंट्स को मिल गया है।'], ez_dup:['Already sent before','यह पहले ही भेजा हुआ है'],
  ez_wait:['Sending. Please wait.','भेज रहे हैं। रुकिए।'], ez_keep:['Not sent. Your photo is still here. Press Send again.','नहीं गया। फ़ोटो यहीं है। फिर से “भेजें” दबाएँ।'],

@@ -35,7 +35,7 @@ export function Steps({rv,state,paid}:any){
 }
 
 /** The bar at the bottom of a sheet. */
-export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approve,pay,menu=[],waitingText,fix}:any){
+export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approve,pay,menu:own=[],waitingText,fix}:any){
  const d=rv.d,[back,Back]=useState<string|null>(null),[why,Why]=useState<any>(null),[record,Record]=useState(false);
  const openNext=React.useContext(OpenSheet);
  const turn=!!d?.turn&&state==='Submitted';
@@ -44,8 +44,8 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
  if(rv.err)return <div className="actionbar"><ErrorText e={rv.err}/></div>;
  if(!d)return <div className="actionbar"><p>Loading…</p></div>;
  if(fix&&(fix.count>0||fix.error))return <div className="actionbar mine" role="region" aria-label="What to do now">
-  <div className="say"><b>{fix.count} bill{fix.count===1?'':'s'} changed</b><span>Save the changes. Then you can finish your check.</span></div>
-  <div className="do"><button type="button" className="primary" disabled={fix.busy} onClick={fix.save}>{fix.busy?'Saving…':'Save changes'}</button><button type="button" className="soft" onClick={fix.undo}>Undo</button></div>
+  <div className="say"><b>{fix.title||`${fix.count} bill${fix.count===1?'':'s'} changed`}</b><span>{fix.text||'Save the changes. Then you can finish your check.'}</span></div>
+  <div className="do"><button type="button" className="primary" data-save disabled={fix.busy} onClick={fix.save}>{(fix.working??fix.busy)?'Saving…':fix.label||'Save changes'}</button><button type="button" className="soft" onClick={fix.undo}>Undo</button></div>
   <ErrorText e={fix.error}/>
  </div>;
  const at=d.stage,pcs=user?.role==='PCS',kind=d.sheet.entity,coord=d.sheet.coordinator_name||'the coordinator',who=either(d.people?.[at]);
@@ -72,6 +72,8 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
   else if(!who&&at==='Second check')text='No other login can do the second check. Add a Verifier in Settings, Team.'}
  const stepLabel=(Object.keys(rv.edits).length?'Save edits and mark ':'Mark ')+String(at).toLowerCase()+' done';
  const run=()=>rv.doStep(changed);
+ // The final approver can do a check when the checker is away. Until then it is not offered as a step for them.
+ const menu=[state==='Submitted'&&!turn&&d.can.check&&{label:`Do the ${String(at).toLowerCase()} yourself`,help:`Only when ${who||'the checker'} is away. It is recorded in your name.`,run},...own];
  return <div className={'actionbar'+(mineNow||asked?' mine':'')} role="region" aria-label="What to do now">
   <div className="say" role="status">{rv.said&&<span className="said"><Check size={14}/>{rv.said}</span>}<b>{title}</b><span>{turn&&unsaved?<b>{unsavedText||'Save or undo your bill changes first.'}</b>:text}</span>
    {d.sent_back&&state==='Submitted'&&<span className="fs-red">{d.sent_back.text}</span>}</div>
@@ -82,13 +84,13 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
      <button className="primary" disabled={back.trim().length<3} onClick={async()=>{if(await rv.sendBack(back,changed))Back(null)}}>Send back</button><button className="textbtn" onClick={()=>Back(null)}>Cancel</button></>
    :<>
     {main}
-    {state==='Submitted'&&d.can.check&&<button className={turn?'primary':'soft'} disabled={unsaved} onClick={run}><Check size={15}/>{stepLabel}</button>}
+    {turn&&d.can.check&&<button className="primary" disabled={unsaved} onClick={run}><Check size={15}/>{stepLabel}</button>}
     {state==='Submitted'&&writing&&<><input className="grow" value={rv.note} onChange={x=>rv.N(x.target.value)} placeholder={pcs?'What you checked, e.g. all bills seen, hotel bill lost':`What ${coord} said, e.g. checked on call, OK`} aria-label="Coordinator's review"/>
       <button className="primary" disabled={rv.note.trim().length<3} onClick={run}>{pcs?'Mark coordinator review done':`Record ${coord}'s review`}</button></>}
     {state==='Submitted'&&cont&&!writing&&<button className="soft" onClick={()=>Record(true)}>{coord} answered on a call</button>}
     {state==='Submitted'&&at==='Signatory approval'&&approve&&<Busy label={approve.label} disabled={remarks} run={async()=>{await approve.run();rv.Said('Approved.')}}/>}
-    {state==='Submitted'&&d.can.back&&<button className="soft" onClick={()=>Back('')}>Send back<span className="long-word"> to {String(d.can.back).toLowerCase()}</span></button>}
-    {state==='Submitted'&&(turn||d.can.check)&&!pcs&&at!=='Coordinator review'&&d.sheet.coordinator_name&&<button className="soft" onClick={()=>{rv.Ask({kind:'Question for coordinator',text:'',row_ref:''});setTimeout(()=>document.getElementById('sheet-remarks')?.scrollIntoView({behavior:'smooth',block:'center'}),50)}} aria-label={'Ask '+d.sheet.coordinator_name}>Ask <span className="long-word">{d.sheet.coordinator_name}</span><span className="short-word">coordinator</span></button>}
+    {turn&&d.can.back&&<button className="soft" onClick={()=>Back('')}>Send back<span className="long-word"> to {String(d.can.back).toLowerCase()}</span></button>}
+    {turn&&!pcs&&at!=='Coordinator review'&&d.sheet.coordinator_name&&<button className="soft" onClick={()=>{rv.Ask({kind:'Question for coordinator',text:'',row_ref:''});setTimeout(()=>document.getElementById('sheet-remarks')?.scrollIntoView({behavior:'smooth',block:'center'}),50)}} aria-label={'Ask '+d.sheet.coordinator_name}>Ask <span className="long-word">{d.sheet.coordinator_name}</span><span className="short-word">coordinator</span></button>}
     {!mineNow&&!asked&&next&&<button className="primary next-one" onClick={()=>openNext!(next.entity,next.id)}><span>Next for you: {next.title}</span><ChevronRight size={15}/></button>}
     {menu.filter(Boolean).length>0&&<details className="menu up"><summary className="soft" aria-label="More actions for this sheet"><MoreHorizontal size={16}/>More</summary><div>{menu.filter(Boolean).map((m:any)=><button key={m.label} className={m.danger?'danger':''} onClick={async()=>{rv.E('');if(m.ask){Why({...m,text:''});return}try{await m.run('')}catch(x:any){rv.E(x.message)}}}><span>{m.label}{m.help&&<small>{m.help}</small>}</span></button>)}</div></details>}
    </>}

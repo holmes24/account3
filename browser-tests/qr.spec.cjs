@@ -130,18 +130,24 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.getByRole('button',{name:'Supervisor expenses',exact:true}).click();
   await page.getByRole('button',{name:'All dates',exact:true}).click();
   await page.getByRole('row').filter({hasText:'Inbox example'}).getByRole('button',{name:'Open sheet',exact:true}).click();
-  await page.getByRole('button',{name:'Select QR'}).click();
-  // Type the amount and press Enter. A confirmed QR can be used in part.
-  await page.getByLabel(/^Amount to use from QR/).first().fill('20');
+  await page.getByRole('button',{name:'Add QR',exact:true}).click();
+  const pick=page.getByRole('dialog',{name:'Company QR for Xerox'});
+  // Choose the QR, type the amount and press Enter. A confirmed QR can be used in part.
+  await pick.locator('.qp-card',{hasText:'left of'}).click();
+  await page.getByLabel(/^Amount to use from QR/).fill('20');
   await page.keyboard.press('Enter');
-  await expect(page.getByText(/^QR #\d+ added$/)).toHaveCount(1);
+  await expect(pick.locator('.qp-added')).toHaveCount(1);
+  await pick.getByRole('radio',{name:'Choose QR '+direct}).check();
   await page.getByLabel('Amount paid for QR '+direct).fill('abc');
   await expect(page.getByRole('button',{name:'Add QR '+direct})).toBeDisabled();
   await page.getByLabel('Amount paid for QR '+direct).fill('5');
   await page.getByRole('button',{name:'Split QR '+direct}).click();
   await page.getByLabel('UPI ID or bank for QR '+direct).fill('Test Bank');
   await page.keyboard.press('Enter');
-  await expect(page.getByText(/^QR #\d+ added$/)).toHaveCount(2);
+  await expect(pick.locator('.qp-added')).toHaveCount(2);
+  // Escape closes only the QR window, not the sheet behind it.
+  await page.keyboard.press('Escape');
+  await expect(pick).toHaveCount(0);
   await expect(page.getByLabel('Xerox company QR, line 1')).toHaveValue('25');
   expect((await sheet()).qr_inbox.pending).toBe(1);
   const saved=page.waitForResponse(r=>r.url().endsWith(url+'/'+id)&&r.request().method()==='POST');
@@ -200,23 +206,32 @@ test('linking a pending QR reuses the manual company amount exactly once',async(
     file:{name:'example.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')}
   }})).json();
   await expect(amount).toHaveValue('50');
-  await page.getByRole('button',{name:'Select QR'}).click();
-  const paid=page.getByLabel('Amount paid for QR '+qr);
+  await page.getByRole('button',{name:'Change QR for Xerox: ₹50, No photo'}).click();
+  const pick=page.getByRole('dialog',{name:'Company QR for Xerox'});
+  // No printed amount to compare, so nothing is chosen until the accountant chooses.
+  await expect(pick.getByText('Choose a QR above, or upload its photo.')).toBeVisible();
+  await pick.getByRole('button',{name:'Close'}).click();
   await amount.fill('40');
+  await page.getByRole('button',{name:'Change QR for Xerox: ₹40, No photo'}).click();
+  await pick.getByRole('radio',{name:'Choose QR '+qr}).check();
+  const paid=page.getByLabel('Amount paid for QR '+qr);
   await expect(paid).toHaveValue('40');
   await paid.press('Enter');
-  await expect(paid).toHaveCount(0);
+  await expect(pick).toHaveCount(0);
   await expect(amount).toHaveValue('40');
-  await expect(page.getByText('QR #'+qr+' · ₹40 · not saved yet')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Save expense lines'})).toBeFocused();
-  // Taking it off and adding it again never counts the typed amount twice.
-  await page.getByRole('button',{name:'Change QR'}).click();
-  await page.getByRole('button',{name:'Remove QR '+qr}).click();
-  await expect(amount).toHaveValue('40');
-  await page.getByRole('button',{name:'Add QR '+qr}).click();
-  await expect(amount).toHaveValue('40');
+  await expect(page.getByRole('button',{name:'Change QR for Xerox: ₹40, QR #'+qr})).toBeVisible();
+  // The bar at the bottom offers the save, and Enter presses it.
+  await expect(page.getByRole('button',{name:'Save now'})).toBeFocused();
+  // Taking it off and adding it again never counts the typed amount twice. Full sheet has the same button and window.
+  await page.getByRole('button',{name:'Full sheet'}).click();
+  await page.getByRole('button',{name:'Change QR for Xerox: ₹40, QR #'+qr}).click();
+  await pick.getByRole('button',{name:'Remove QR '+qr}).click();
+  await expect(page.locator('.qr-chip')).toContainText('₹40 No photo');
+  await pick.getByRole('radio',{name:'Choose QR '+qr}).check();
+  await pick.getByRole('button',{name:'Add QR '+qr}).click();
+  await expect(page.getByRole('button',{name:'Change QR for Xerox: ₹40, QR #'+qr})).toBeVisible();
   const saved=page.waitForResponse(r=>r.url().endsWith(url+'/'+id)&&r.request().method()==='POST');
-  await page.getByRole('button',{name:'Save expense lines'}).click();
+  await page.getByRole('button',{name:'Save now'}).click();
   expect((await saved).ok()).toBe(true);
   const after=await sheet();
   expect(Number(after.settlement.payable)).toBe(10);
@@ -227,6 +242,13 @@ test('linking a pending QR reuses the manual company amount exactly once',async(
   await page.getByRole('button',{name:'All dates',exact:true}).click();
   await open();
   await expect(amount).toHaveValue('40');
-  await page.getByRole('button',{name:'Select QR'}).click();
-  await expect(page.getByText(/No QRs remaining/)).toBeVisible();
+  // Upload a QR for an expense without leaving it: the photo is chosen and only the amount is left.
+  await page.getByRole('button',{name:'Change QR for Xerox: ₹40, QR #'+qr}).click();
+  await expect(pick.getByRole('radio')).toHaveCount(0);
+  const other=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=40;c.height=40;c.getContext('2d').fillRect(5,5,9,9);return c.toDataURL().split(',')[1]});
+  await pick.getByLabel('Upload QR photo').setInputFiles({name:'second.png',mimeType:'image/png',buffer:Buffer.from(other,'base64')});
+  await expect(pick.getByRole('radio')).toBeChecked();
+  await expect(pick.getByLabel(/^Amount paid for QR/)).toHaveValue('10');
+  await pick.getByLabel(/^Amount paid for QR/).press('Enter');
+  await expect(amount).toHaveValue('50');
 });

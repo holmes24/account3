@@ -2,7 +2,8 @@ import {AccountLink} from './account-link';
 import {configuredPeriod} from './periods';
 import {PersonDialog} from './field-team';
 import React,{useEffect,useState} from 'react';
-import {ChevronLeft,ChevronRight} from 'lucide-react';
+import {createPortal} from 'react-dom';
+import {Check,ChevronLeft,ChevronRight,QrCode,Upload,X,ZoomIn} from 'lucide-react';
 import {api,dateStr,Modal} from './lib';
 import {Section,ErrorText,ddmmyyyy,inr} from './workbench';
 
@@ -178,15 +179,28 @@ function PendingPayment({q,info={},edit,locked}:any){
  </div>
 }
 
-export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,close}:any){
- const [page,P]=useState(0),[revision,R]=useState(0),[upload,U]=useState(false),[msg,M]=useState(''),[search,S]=useState('');
+/** One window to say which QR the company paid for an expense. Quick entry and Full sheet both open it. */
+export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,typed,close}:any){
+ const [page,P]=useState(0),[revision,R]=useState(0),[msg,M]=useState(''),[problem,Problem]=useState(''),[search,S]=useState('');
  const [drafts,edit]=useState<any>({}),[more,showMore]=useState<any>({}),[zoom,Z]=useState<any>(null);
- const box=React.useRef<HTMLDivElement>(null),focused=React.useRef(false);
+ const [selected,choose]=useState<any>(null),[reading,Reading]=useState(false),[plain,Plain]=useState<string|null>(null);
+ const box=React.useRef<HTMLDialogElement>(null),offered=React.useRef<any>(null);
+ useEffect(()=>{box.current?.showModal()},[]);
+ // Escape closes this window only. Caught first, because the sheet behind also closes on Escape.
+ const escape=React.useRef<any>(null);
+ escape.current=()=>zoom?Z(null):close();
+ useEffect(()=>{
+  const fn=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();escape.current()}};
+  window.addEventListener('keydown',fn,true);
+  return ()=>window.removeEventListener('keydown',fn,true);
+ },[]);
  const parts:any=line.qr_picks?.[category]||{};
+ const saved:any[]=line.qr_links?.[category]||[];
  // A value typed on the line may describe the very payment being selected.
  // Preserve register entries and match unlinked amounts before adding new money.
  const registered=cents(line.qr_recorded?.[category]);
- const manual=line.qr_manual?.[category]?.amount??Math.max(0,cents(line.details?.category_qr?.[category])-registered);
+ const paidNow=cents(line.details?.category_qr?.[category]);
+ const manual=line.qr_manual?.[category]?.amount??Math.max(0,paidNow-registered);
  const [separate,keepSeparate]=useState(!!line.qr_manual?.[category]?.separate);
  const sums=(chosen:any)=>{
   const picked=partTotal(chosen),unmatched=separate?manual:Math.max(0,manual-picked);
@@ -209,19 +223,19 @@ export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,c
  const room=max-registered-picked-(separate?manual:0);
  const want=Math.max(0,Math.min(room,separate?room:unmatched||room));
  const invalid=!Number.isFinite(total)||total>max;
- /** What pressing Enter on this QR would add. A payment larger than the expense keeps its remainder on the QR. */
+ /** What adding this QR would do. A payment larger than the expense keeps its remainder on the QR. */
  function row(q:any){
   const known=q.paid!=null||!!shared[q.id];
   const left=q.paid!=null?Math.max(0,q.available-(held[q.id]||0)):shared[q.id]?Math.max(0,cents(shared[q.id].amount)-(held[q.id]||0)):0;
   const draft=drafts[q.id]||{};
   const start=known?Math.min(left,want):validMoney(q.suggested)?cents(q.suggested):want;
   const amount=draft.amount??(start>0?String(start/100):'');
-  const typed=validMoney(amount)?cents(amount):0;
-  const use=Math.min(typed,known?left:typed,want,validMoney(draft.use)?cents(draft.use):Infinity);
-  const problem=amount&&!typed?'Enter the amount in numbers, for example 20 or 20.50.'
-   :known&&typed>left?'Only '+rs(left)+' is left on this QR.'
+  const typedIn=validMoney(amount)?cents(amount):0;
+  const use=Math.min(typedIn,known?left:typedIn,want,validMoney(draft.use)?cents(draft.use):Infinity);
+  const problem=amount&&!typedIn?'Enter the amount in numbers, for example 20 or 20.50.'
+   :known&&typedIn>left?'Only '+rs(left)+' is left on this QR.'
    :draft.use&&!validMoney(draft.use)?'Check the amount to use on this expense.':'';
-  return {known,left,amount,typed,use,problem,ready:!problem&&use>0};
+  return {known,left,amount,typed:typedIn,use,problem,ready:!problem&&use>0};
  }
  const save=(next:any,done:boolean)=>{const paid=sums(next).total;apply(next,paid?String(paid/100):'',{amount:manual,separate},done)};
  function add(q:any){
@@ -229,64 +243,104 @@ export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,c
   if(!r.ready)return;
   const draft=drafts[q.id]||{},value=String(r.use/100);
   const confirmation=shared[q.id]||{amount:r.amount,reference:draft.reference||'',bank:draft.bank||'',verified:true};
-  save({...parts,[q.id]:q.paid==null?{amount:value,confirmation}:value},r.use>=want);
+  choose(null);offered.current=null;
   M('QR #'+q.id+' added.');
+  save({...parts,[q.id]:q.paid==null?{amount:value,confirmation}:value},r.use>=want);
  }
  const remove=(id:any)=>{const next={...parts};delete next[id];M('');save(next,false)};
- const score=(q:any)=>{const r=row(q);return (q.category&&q.category!==category)?-1:Number(q.expense_date===line.date)+2*Number(q.paid!=null?r.left===want:cents(q.suggested)===want)};
+ const sameDay=(q:any)=>q.expense_date===line.date;
+ const sameAmount=(q:any)=>want>0&&(q.paid!=null?row(q).left===want:cents(q.suggested)===want);
+ const otherHead=(q:any)=>!!q.category&&q.category!==category;
+ const score=(q:any)=>otherHead(q)?-1:Number(sameDay(q))+2*Number(sameAmount(q));
  const items=[...(data?.items||[])].filter(q=>!(q.id in parts)).sort((a,b)=>score(b)-score(a));
- useEffect(()=>{ // Ready to press Enter at once. On a phone this would only cover the list with the keyboard.
-  if(focused.current||!data||!items.length||matchMedia('(pointer:coarse)').matches)return;
-  focused.current=true;
-  box.current?.querySelector<HTMLInputElement>('.qrp-amount input')?.select();
- },[data]);
- const enter=(q:any)=>(e:React.KeyboardEvent)=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat)add(q)}};
- return <div className="qri-picker qrp" ref={box} role="group" aria-label={'Company QR for '+category}>
-  <div className="qrp-head">
-   <div><b>Which QR did the company pay for {category}?</b>
-    <small>{max>0?room>0?rs(want)+' left to match. Check the amount, then press Enter.':'This expense is fully covered.':'Enter the expense amount first.'}</small></div>
-   <button type="button" className="soft small" onClick={()=>U(!upload)}>{upload?'Hide upload':'+ Upload QR'}</button>
-   <button type="button" className="textbtn" onClick={()=>R(x=>x+1)}>Refresh</button>
-   <button type="button" className="textbtn" onClick={close}>Close</button>
+ // Only one QR with this date and this amount is safe to choose for the accountant. Anything else is their choice.
+ const sure=items.filter(q=>score(q)===3),best=sure.length===1?sure[0]:null;
+ useEffect(()=>{
+  if(!data||offered.current===data)return;
+  offered.current=data;
+  if(selected==null&&best&&want>0)choose(best.id);
+ },[data,best,want]);
+ const q=items.find(x=>x.id===selected),r=q&&row(q),draft=q&&drafts[q.id]||{};
+ const amountBox=React.useRef<HTMLInputElement>(null);
+ useEffect(()=>{ // Ready to press Enter at once. On a phone this would only cover the window with the keyboard.
+  if(selected==null||selected!==best?.id||matchMedia('(pointer:coarse)').matches)return;
+  amountBox.current?.select();
+ },[selected]);
+ const set=(patch:any)=>edit({...drafts,[q.id]:{...draft,...patch}});
+ const enter=(e:React.KeyboardEvent)=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat&&q)add(q)}};
+ async function upload(e:React.ChangeEvent<HTMLInputElement>){
+  const file=e.target.files?.[0];
+  e.target.value='';
+  if(!file||reading)return;
+  const body=new FormData();
+  body.set('file',file);body.set('supervisor',String(supervisor||0));body.set('date',line.date||dateStr());body.set('token',crypto.randomUUID());
+  Reading(true);Problem('');M('');
+  try{const x=await api('qr-inbox',body);S('');P(0);choose(x.id);M('QR #'+x.id+' uploaded. Check the amount the company paid, then add it.');R(n=>n+1)}
+  catch(x:any){Problem(x.message)}finally{Reading(false)}
+ }
+ const covered=max>0&&room<=0&&(separate||!manual||picked>=manual);
+ const noPhoto=!separate&&unmatched>0;
+ return createPortal(<dialog className="dialog qr-pick" ref={box} aria-label={'Company QR for '+category} onCancel={e=>{e.preventDefault();escape.current()}} onClick={e=>{if(e.target===box.current)close()}}>
+  <header><span className="qp-icon" aria-hidden="true"><QrCode size={20}/></span>
+   <div><h2>Company QR for {category}</h2><p>{[ddmmyyyy(line.date),line.description!==category&&line.description,'Expense '+rs(max)].filter(Boolean).join(' · ')}</p></div>
+   <button type="button" className="iconbtn" aria-label="Close" onClick={close}><X/></button></header>
+  <div className="qp-body">
+   {saved.map(x=><div className="qp-added" key={'s'+x.id}><Check size={18} aria-hidden="true"/><span><b>QR #{x.id}</b> paid {inr(x.amount)}</span><small>To remove it, open QR payments.</small></div>)}
+   {Object.entries<any>(parts).map(([id,v])=><div className="qp-added" key={id}><Check size={18} aria-hidden="true"/>
+    <span><b>QR #{id} added</b> · {rs(cents(portion(v)))} on this expense{v?.confirmation&&cents(v.confirmation.amount)>cents(portion(v))?' · company paid '+rs(cents(v.confirmation.amount)):''}</span>
+    <button type="button" className="textbtn" aria-label={'Remove QR '+id} onClick={()=>remove(id)}>Remove</button></div>)}
+   {manual>0&&<div className="qp-note"><span>{separate?rs(manual)+' was typed without a photo. It is kept as a separate payment.':noPhoto?rs(unmatched)+' was typed without a QR photo. Choose its QR below.':rs(manual)+' was typed first. It is matched to the QR you added.'}</span>
+    <button className="textbtn" type="button" disabled={picked>0} onClick={()=>keepSeparate(!separate)}>{separate?'It is the same payment':'It is a different payment'}</button></div>}
+   {msg&&<p className="qp-msg" role="status">{msg}</p>}<ErrorText e={problem||error}/>
+   {invalid&&<p role="alert" className="fs-red">The company QR amount is more than this expense. Remove a QR or correct the amount.</p>}
+   {!covered&&<>
+    <div className="qp-head"><b>{items.length||search?'Which QR did the company pay?':'Add the shop’s QR photo'}</b>
+     {(search||count>6)&&<input type="search" aria-label="Search remaining QRs" placeholder="Search shop, UPI ID or QR number" value={search} onChange={e=>{S(e.target.value);P(0)}}/>}</div>
+    <div className="qp-grid" role="radiogroup" aria-label="QRs of this supervisor">
+     {items.map(x=>{const v=row(x);return <div className="qp-cardwrap" key={x.id}><label className={'qp-card'+(x.id===selected?' is-on':'')}>
+       <input type="radio" name="company-qr" aria-label={'Choose QR '+x.id} checked={x.id===selected} onChange={()=>{choose(x.id);Plain(null);M('')}}
+        onKeyDown={e=>{if(e.key==='Enter'&&x.id===selected)enter(e)}}/>
+       <span className="qp-photo"><img src={'/api/qr-inbox/'+x.id+'/image'} alt="" loading="lazy"/></span>
+       <b>{x.merchant||x.vpa||x.bank||'No shop name'}</b>
+       <span className="qp-when">{ddmmyyyy(x.expense_date)}</span>
+       <small>{x.paid!=null?rs(v.left)+' left of '+rs(x.paid):x.suggested?'Printed '+inr(x.suggested):'QR #'+x.id}</small>
+       {score(x)===3?<em>Same date and amount</em>:sameDay(x)&&!otherHead(x)?<em className="quiet">Same date</em>:null}
+      </label><button type="button" className="qp-zoom" aria-label={'View QR #'+x.id} title="See the photo larger" onClick={()=>Z(x)}><ZoomIn size={16}/></button></div>})}
+     {!data&&!error&&<p className="muted">Loading QRs…</p>}
+     <label className={'qp-card qp-upload'+(reading?' is-busy':'')}><input type="file" aria-label="Upload QR photo" accept="image/png,image/jpeg,image/webp" disabled={reading} onChange={upload}/>
+      <span className="qp-plus" aria-hidden="true"><Upload size={22}/></span><b>{reading?'Reading the photo…':'Upload QR photo'}</b><small>If it is not shown here</small></label>
+    </div>
+    {data&&!items.length&&search&&<p>No matching QRs.</p>}
+    {count>50&&<div className="row gap"><button type="button" className="textbtn" disabled={!page} onClick={()=>P(page-1)}>Previous</button>
+     <button type="button" className="textbtn" disabled={(page+1)*50>=count} onClick={()=>P(page+1)}>Next</button></div>}
+   </>}
   </div>
-  {upload&&<UploadQr supervisor={supervisor} date={line.date} done={r=>{M('QR #'+r.id+' uploaded. '+(r.date<period[0]||r.date>period[1]?'Its date is outside this period.':'Enter the amount after the company pays.'));U(false);S('');P(0);R(x=>x+1)}}/>}
-  {msg&&<p role="status">{msg}</p>}<ErrorText e={error}/>
-  {invalid&&<p role="alert" className="fs-red">The company QR amount is more than this expense. Remove a QR or correct the amount.</p>}
-  {(search||count>5)&&<input className="qrp-search" type="search" aria-label="Search remaining QRs" placeholder="Search by shop, UPI ID, QR number or reference" value={search} onChange={e=>{S(e.target.value);P(0)}}/>}
-  {manual>0&&<div className="qri-tools">
-   <span>{separate?'Keeping the '+rs(manual)+' already entered as a separate payment.':'The '+rs(manual)+' already entered on this expense is matched first.'}</span>
-   <button className="textbtn" type="button" disabled={picked>0} onClick={()=>keepSeparate(!separate)}>{separate?'Match the entered amount':'This is an additional payment'}</button>
-  </div>}
-  {Object.entries<any>(parts).map(([id,v])=><div className="qrp-row is-added" key={id}>
-   <span className="qrp-tick" aria-hidden="true">✓</span>
-   <div className="qrp-payee"><b>QR #{id} added</b><small>{rs(cents(portion(v)))} on this expense{v?.confirmation&&cents(v.confirmation.amount)>cents(portion(v))?' · company paid '+rs(cents(v.confirmation.amount)):''}</small></div>
-   <button type="button" className="textbtn" aria-label={'Remove QR '+id} onClick={()=>remove(id)}>Remove</button>
-  </div>)}
-  {data&&!items.length&&<p>{search?'No matching QRs.':Object.keys(parts).length?'No other QRs left for this period.':'No QRs remaining for this period. You can still type the company QR amount on the expense.'}</p>}
-  {items.map(q=>{
-   const r=row(q),draft=drafts[q.id]||{},set=(patch:any)=>edit({...drafts,[q.id]:{...draft,...patch}});
-   const src='/api/qr-inbox/'+q.id+'/image';
-   return <div className="qrp-row" key={q.id}>
-    <button type="button" className="qrp-photo" aria-label={'View QR #'+q.id} aria-expanded={zoom===q.id} onClick={()=>Z(zoom===q.id?null:q.id)}><img src={src} alt="" loading="lazy"/></button>
-    <div className="qrp-payee"><b>{q.merchant||q.vpa||q.bank||'No shop name · check the photo'}</b>
-     <small>{[q.merchant&&q.vpa,'QR #'+q.id].filter(Boolean).join(' · ')}</small>
-     <small>{ddmmyyyy(q.expense_date)}{q.expense_date===line.date?<em> Same date</em>:''}{q.paid!=null?' · '+rs(r.left)+' left of '+rs(q.paid)+' paid':q.suggested?' · printed '+inr(q.suggested):''}</small></div>
-    <label className="qrp-amount"><span>{r.known?'Use (₹)':'Company paid (₹)'}</span>
-     <input inputMode="decimal" aria-label={(r.known?'Amount to use from QR ':'Amount paid for QR ')+q.id} aria-invalid={!!r.problem} placeholder="Amount" value={r.amount} onFocus={e=>e.target.select()}
-      onChange={e=>set({amount:e.target.value.trim()})} onKeyDown={enter(q)}/></label>
-    <button type="button" className="primary small" aria-label={'Add QR '+q.id} disabled={!r.ready} onClick={()=>add(q)}>Add <kbd aria-hidden="true">Enter</kbd></button>
-    {(r.problem||r.ready&&(r.known?r.left:r.typed)>r.use)&&<small className={'qrp-note'+(r.problem?' fs-red':'')} role={r.problem?'alert':undefined}>{r.problem||rs(r.use)+' goes on this expense. '+rs((r.known?r.left:r.typed)-r.use)+' stays on the QR for another expense.'}</small>}
-    {!r.known&&(more[q.id]?<div className="qrp-more">
-      {!q.vpa&&!q.bank&&<label>UPI ID or bank<input aria-label={'UPI ID or bank for QR '+q.id} maxLength={150} placeholder="Optional" value={draft.bank||''} onChange={e=>set({bank:e.target.value})} onKeyDown={enter(q)}/></label>}
-      <label>Use on this expense (₹)<input aria-label={'Amount to use from QR '+q.id} inputMode="decimal" placeholder="All it needs" value={draft.use||''} onChange={e=>set({use:e.target.value.trim()})} onKeyDown={enter(q)}/></label>
-     </div>:<button type="button" className="textbtn qrp-addmore" aria-label={'Split QR '+q.id} onClick={()=>showMore({...more,[q.id]:true})}>Split this QR</button>)}
-    {zoom===q.id&&<img className="qrp-zoom" src={src} alt={'Photo of QR '+q.id}/>}
-   </div>
-  })}
-  {count>50&&<div className="qri-tools"><button type="button" className="textbtn" disabled={!page} onClick={()=>P(page-1)}>Previous</button>
-   <button type="button" className="textbtn" disabled={(page+1)*50>=count} onClick={()=>P(page+1)}>Next</button></div>}
-  <small className="qrp-foot">Add only payments you have seen in the company payment app. No money is sent from here. The payment is recorded when you press “Save expense lines”.</small>
- </div>
+  <footer>
+   {covered?<><span className="qp-say"><b>The company has paid all of this expense.</b>{!!Object.keys(parts).length&&' Save the lines to keep it.'}</span>
+     {!registered&&!Object.keys(parts).length&&<button type="button" className="textbtn danger" onClick={()=>typed('')}>The company did not pay</button>}
+     <button type="button" className="primary" onClick={close}>Done</button></>
+   :plain!==null?<form onSubmit={e=>{e.preventDefault();e.stopPropagation();if(validMoney(plain)&&cents(plain)<=max){typed(plain);close()}}}>
+     <label>Company paid (₹)<input autoFocus inputMode="decimal" aria-label="Company paid without a QR photo" value={plain} onChange={e=>Plain(e.target.value.trim())}/></label>
+     <button className="primary" disabled={!validMoney(plain)||cents(plain)>max}>Use this amount</button>
+     <button type="button" className="textbtn" onClick={()=>Plain(null)}>Back to QRs</button>
+     {validMoney(plain)&&cents(plain)>max&&<small className="fs-red">This is more than the expense, {rs(max)}.</small>}</form>
+   :q?<>
+     <span className="qp-say"><b>{q.merchant||q.vpa||q.bank||'QR #'+q.id}</b><small>{[q.merchant&&q.vpa,'QR #'+q.id].filter(Boolean).join(' · ')}</small></span>
+     <label>{r.known?'Use (₹)':'Company paid (₹)'}<input ref={amountBox} inputMode="decimal" aria-label={(r.known?'Amount to use from QR ':'Amount paid for QR ')+q.id} aria-invalid={!!r.problem} value={r.amount} onChange={e=>set({amount:e.target.value.trim()})} onKeyDown={enter}/></label>
+     <button type="button" className="primary" aria-label={'Add QR '+q.id} disabled={!r.ready} onClick={()=>add(q)}>Add this QR <kbd aria-hidden="true">Enter</kbd></button>
+     {(r.problem||r.ready&&(r.known?r.left:r.typed)>r.use)&&<small className={'qp-wide'+(r.problem?' fs-red':'')} role={r.problem?'alert':undefined}>{r.problem||rs(r.use)+' goes on this expense. '+rs((r.known?r.left:r.typed)-r.use)+' stays on the QR for another expense.'}</small>}
+     {!r.known&&more[q.id]&&<div className="qp-wide qp-more">
+      {!q.vpa&&!q.bank&&<label>UPI ID or bank<input aria-label={'UPI ID or bank for QR '+q.id} maxLength={150} placeholder="Optional" value={draft.bank||''} onChange={e=>set({bank:e.target.value})} onKeyDown={enter}/></label>}
+      <label>Use on this expense (₹)<input aria-label={'Amount to use from QR '+q.id} inputMode="decimal" placeholder="All it needs" value={draft.use||''} onChange={e=>set({use:e.target.value.trim()})} onKeyDown={enter}/></label></div>}
+     <small className="qp-wide qp-foot">Add it only after you see the payment in the company’s payment app. No money is sent from here.
+      {!r.known&&!more[q.id]&&<button type="button" className="textbtn" aria-label={'Split QR '+q.id} onClick={()=>showMore({...more,[q.id]:true})}>One QR for two expenses?</button>}</small>
+    </>
+   :<><span className="qp-say">{max>0?'Choose a QR above, or upload its photo.':'Enter the expense amount first.'}</span>
+     {max>0&&!registered&&!Object.keys(parts).length&&<button type="button" className="textbtn" onClick={()=>Plain(want?String(want/100):'')}>No photo? Type the amount</button>}
+     {paidNow>0&&!registered&&!Object.keys(parts).length&&<button type="button" className="textbtn danger" onClick={()=>typed('')}>The company did not pay</button>}</>}
+  </footer>
+  {zoom&&<div className="qp-large" onClick={()=>Z(null)}><img src={'/api/qr-inbox/'+zoom.id+'/image'} alt={'Photo of QR '+zoom.id}/><button type="button" className="soft" autoFocus onClick={()=>Z(null)}>Back</button></div>}
+ </dialog>,document.fullscreenElement||document.body);
 }
 
 /** Accountants match payments after deciding which claims belong on the final sheet. */

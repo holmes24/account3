@@ -47,7 +47,7 @@ function Request({id,user,close,changed}:any){
    <div><span>Asked by</span><b style={{fontSize:'1rem'}}>{a.author_name}</b><small>{stamp(a.created)}</small></div></div>
   <p className="mt"><b>For:</b> {a.purpose}</p>
   {a.status_note&&<Note kind="warn">Rejected: {a.status_note}</Note>}
-  {rv?.can.check&&<div className="row gap wrap mt"><L label="Change the amount (₹)"><input inputMode="decimal" value={amount??a.amount} onChange={x=>A(x.target.value)}/></L>
+  {rv?.turn&&rv.can.check&&<div className="row gap wrap mt"><L label="Change the amount (₹)"><input inputMode="decimal" value={amount??a.amount} onChange={x=>A(x.target.value)}/></L>
    {unsaved&&<><L label="Why"><input value={note} onChange={x=>N(x.target.value)} placeholder="e.g. earlier advance not settled"/></L><div style={{alignSelf:'end'}}><Busy cls="soft" label="Save amount" run={act('change',{amount})}/></div></>}</div>}
   {approved&&PAYERS.includes(user.role)&&<div className="paybar" id="advance-pay"><div className="paybar-sum"><b>Record the payment</b><small>Approved by {a.approved_name}</small></div>
    <L label="How paid"><select value={pay.mode} onChange={x=>P({...pay,mode:x.target.value})}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>

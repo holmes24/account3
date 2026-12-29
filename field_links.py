@@ -783,6 +783,26 @@ def _read_photo(u, bid, again=False):
     return dict(out, rows=rows_, notes=notes, read=True)
 
 
+def photo_dates(db, u, bid, p):
+    """The supervisor chose the wrong dates. Accounts put the ones written on the sheet, and the photo is read again."""
+    se.writer(u)
+    bill = one(db, "SELECT * FROM fs_bill WHERE id=?", (bid,))
+    g = json.loads(bill["guess"])
+    require(bill["status"] == "To check" and g.get("sheet_form"), "This sheet is already compared, so its dates cannot be changed here.")
+    require(bid not in _reading, "The photo is still being read. Try again in a minute.")
+    sup = se._supervisor(db, bill["supervisor"])
+    start, end = _dates("expense", p, db, sup)
+    old = (g["period_start"], g["period_end"])
+    require((start, end) != old, "These are the dates the sheet already has.")
+    _sheet_open(db, sup, start, end)
+    db.execute("UPDATE fs_form SET period_start=?,period_end=?,modified=? WHERE id=?", (start, end, now(), g["sheet_form"]))
+    g.update(period_start=start, period_end=end, rows=[], notes=[], read=0,
+             review_reason=f"Expense sheet photo for {_span(start, end)}. Accounts corrected the dates.")
+    db.execute("UPDATE fs_bill SET guess=? WHERE id=?", (json.dumps(g), bid))
+    audit(db, u["id"], "Corrected the dates of a sheet photo", "fs_bill", bid, f"{sup['code']} {_span(*old)} to {_span(start, end)}")
+    return dict(ok=True)
+
+
 def review_photo(db, u, bid, payload):
     se.writer(u)
     bill = one(db, "SELECT * FROM fs_bill WHERE id=?", (bid,))
@@ -816,6 +836,18 @@ def review_photo(db, u, bid, payload):
                (u["id"], now(), json.dumps([dict(date=x.get("date"), category=x.get("category"), amount=str(x["amount"]), paid=x.get("paid") or "me", agrees=not x.get("unsure")) for x in entries]), json.dumps(payload.get("notes") or []), bid))
     audit(db, u["id"], "Reviewed supervisor sheet photo", "fs_bill", bid, detail)
     return dict(ok=True, upload=upload)
+
+
+def past_periods(db, sup, kind):
+    """The usual dates of a sheet for the last year, the newest first."""
+    out, when = [], today()
+    if kind == "wage":
+        monday = when - timedelta(days=when.weekday())
+        return [((monday - timedelta(days=7 * n)).isoformat(), (monday - timedelta(days=7 * n - 6)).isoformat()) for n in range(53)]
+    while (today() - when).days < 366:
+        out.append(tuple(sb.receipt_period(db, sup, when.isoformat())))
+        when = date.fromisoformat(out[-1][0]) - timedelta(days=1)
+    return out
 
 
 def send_paper(db, u, sup, p, name, raw, *, sheet_text="", again=0):

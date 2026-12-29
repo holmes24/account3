@@ -36,6 +36,17 @@ test('each login has its own home, menu and steps',async({page,browser})=>{
   await acct.getByRole('button',{name:'Mark first check done'}).click();
   await expect(acct.getByText('First check done.')).toBeVisible();
   await expect(acct.getByText('Now with Role Verifier: second check')).toBeVisible();
+  // The Signatory sees who has it, with no checking buttons until the final approval.
+  await page.goto('/');
+  await page.evaluate(()=>{location.hash='#Advances'});
+  await page.getByRole('row',{name:/Role Supervisor/}).first().click();
+  const early=page.getByRole('region',{name:'What to do now'});
+  await expect(early.getByText('Nothing for you to do now.')).toBeVisible();
+  for(const name of [/^Mark second check done/,/^Send back/,/^Ask /])await expect(early.getByRole('button',{name})).toHaveCount(0);
+  await expect(page.getByLabel('Change the amount (₹)')).toHaveCount(0);
+  await early.getByLabel('More actions for this sheet').click();
+  await expect(early.getByRole('button',{name:/Do the second check yourself/})).toBeVisible();
+  await page.keyboard.press('Escape');
   const ver=await as('verifier');
   await expect(menu(ver).getByRole('button',{name:'Payments'})).toHaveCount(0);
   await ver.goto('/#Payments');

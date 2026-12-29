@@ -156,6 +156,11 @@ SAID = dict(bill=("बिल मिल गया।", "Bill received."), qr=("QR
 
 def reply_words(kind, state, result):
     said = "check" if state == "Check" else "again" if result.startswith("Duplicate") else kind if kind in SAID else "check"
+    # The amount is told only when the bill was clear enough to go into the sheet by itself.
+    added = re.search(r"₹(\d+(?:\.\d+)?) added to draft$", result) if said == "bill" else None
+    if added:
+        amount = added[1].removesuffix(".00")
+        return f"✅ ₹{amount} का बिल मिल गया।\nWe have received your bill of ₹{amount}."
     return ("⚠️ " if said == "check" else "✅ ") + "\n".join(SAID[said])
 
 
@@ -630,11 +635,12 @@ def process_one():
     with connect() as db:
         words = db.execute("SELECT reply,phone,via,message FROM fs_interakt_job WHERE id=? AND replied=''", (job["id"],)).fetchone()
     if words and words["reply"]:
-        outcome = field_whatsapp.send_reply(words["phone"], words["reply"], words["message"]) if words["via"] == "meta" \
+        outcome = field_whatsapp.send_reply(words["phone"], words["reply"], words["message"], job["id"]) if words["via"] == "meta" \
             else send_reply(words["phone"], words["reply"])  # Outside the database, so a slow network holds nothing up.
         if outcome:
             with transaction() as db:
-                db.execute("UPDATE fs_interakt_job SET replied=? WHERE id=?", (outcome, job["id"]))
+                # Meta may already have said what became of it.
+                db.execute("UPDATE fs_interakt_job SET replied=? WHERE id=? AND replied=''", (outcome, job["id"]))
     return True
 
 

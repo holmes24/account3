@@ -33,7 +33,7 @@ export function WhatsAppInbox({close,changed}:any){
       {key:'who',label:'Supervisor',render:(j:any)=><>{j.who}<small>{j.code}{j.ulb?' · '+j.ulb:''}</small></>},
       {key:'received',label:'Received',render:(j:any)=><>{stamp(j.received)}<small>{j.source==='By hand'?'Added by hand':'From WhatsApp'}</small></>},
       {key:'kind',label:'Read as',render:(j:any)=>['Waiting','Reading'].includes(j.state)?<span className="pill grey">Reading…</span>:j.state==='Check'?<span className="pill bad">Needs Accounts</span>:<b>{KIND[j.kind]||'—'}</b>},
-      {key:'result',label:'What happened',render:(j:any)=><>{j.result||'—'}{j.reply&&<details className="wa-reply"><summary>{j.replied==='Sent'?'Reply sent':j.replied==='Not sent'?'Reply could not be sent':j.source==='By hand'?'Reply they would get':'Reply not sent, replies are off'}</summary><span style={{whiteSpace:'pre-line'}}>{j.reply}</span></details>}</>},
+      {key:'result',label:'What happened',render:(j:any)=><>{j.result||'—'}{j.reply&&<details className="wa-reply"><summary>{j.replied==='Delivered'?'Reply delivered':j.replied==='Sent'?'Reply sent':j.replied==='Not sent'||j.replied.startsWith('Not delivered')?'Reply could not be sent':j.source==='By hand'?'Reply they would get':'Reply not sent, replies are off'}</summary><span style={{whiteSpace:'pre-line'}}>{j.reply}</span>{j.replied.startsWith('Not delivered:')&&<small className="block muted">{j.replied}</small>}</details>}</>},
       {key:'go',label:'',render:(j:any)=>j.can_move?<button className="soft small" onClick={()=>Move(j)}>Change</button>:null}]}/>
     </Section>}
     {tab==='numbers'&&<Numbers people={d.people} done={done}/>}

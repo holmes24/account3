@@ -17,6 +17,7 @@ test('a supervisor who hardly uses a phone sends four photos without typing',asy
  const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
  const photo=n=>page.evaluate(n=>{const c=document.createElement('canvas');c.width=600;c.height=800;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,600,800);x.fillStyle='#000';x.font='40px sans-serif';x.fillText('Sample '+n,60,120+n*30);return c.toDataURL('image/png').split(',')[1]},n);
  const button=name=>page.getByRole('button',{name});
+ await page.route('**/api/sheet-dates',(r,q)=>q.postData().includes('expense')?r.fulfill({json:{period:['2026-01-11','2026-01-20']}}):r.continue());
  for(const [n,name] of ['Bill','Shop QR','Wage sheet','Expense sheet'].entries()){
   await fits();
   await page.getByLabel(name+': Take photo').setInputFiles({name:'camera.png',mimeType:'image/png',buffer:Buffer.from(await photo(n),'base64')});
@@ -30,7 +31,22 @@ test('a supervisor who hardly uses a phone sends four photos without typing',asy
    await expect(page.getByRole('alert')).toContainText('Your photo is still here');
    await page.context().setOffline(false);
   }
-  if(n>1)await expect(page.locator('.choices [aria-pressed=true]')).toBeInViewport({ratio:1});
+  if(n===2){
+   // The dates on the sheet are not clear: nothing is chosen, and the sheet cannot go with wrong dates.
+   await expect(page.getByText('Choose the dates written on the sheet.')).toBeVisible();
+   await expect(page.locator('.choices [aria-pressed=true]')).toHaveCount(0);
+   await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+   await button(/Other dates/).click();
+   await page.getByLabel('From').fill('2026-01-05');
+   await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+   await page.getByLabel('To',{exact:true}).fill('2026-01-11');
+   await fits();
+  }
+  if(n===3){
+   await expect(page.getByText('We read these dates from the sheet. Check them.')).toBeVisible();
+   await expect(page.locator('.choices [aria-pressed=true]')).toHaveText(/11 – 20 Jan.*Read from the sheet/);
+   await expect(page.locator('.choices [aria-pressed=true]')).toBeInViewport({ratio:1});
+  }
   await page.getByRole('button',{name:'Send',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Sent',exact:true})).toBeVisible({timeout:40000});
   await button('Go to first screen').click();
@@ -44,6 +60,7 @@ test('a supervisor who hardly uses a phone sends four photos without typing',asy
  expect(wages).toContain('Easy Photo QA');
  const home=await (await page.request.get(path+'/api/home')).json();
  expect([home.bills.length,home.qrs.length,home.forms.length]).toEqual([1,1,2]);
+ expect(home.forms.map(f=>[f.kind,f.period_start,f.period_end].join(' ')).sort()).toEqual(['expense 2026-01-11 2026-01-20','wage 2026-01-05 2026-01-11']);
  // The typed pages stay one press away, and the phone remembers the choice.
  await button(/All options/).click();
  await expect(button(/Add today/)).toBeVisible();

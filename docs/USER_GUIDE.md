@@ -64,6 +64,7 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 
 Both ways end in the same comparison. Nothing changes in your record until you press **Save final sheet**.
 
+- **Dates of a sheet photo.** When a supervisor sends a photo of a sheet on the link, the dates written on it are read and chosen, and they check them. If the dates are not clear, nothing is chosen and they press the right dates, or **Other dates** for an older sheet. Accounts can still correct the dates under **Check this sheet**.
 - **On the link.** When the supervisor opens their expense sheet, the expenses Accounts already have for those dates are filled in. They correct them, add what is missing and send it. **Expenses → Supervisors → Supervisor links → Copy expense sheet** copies a link that opens that sheet directly.
 - **On paper.** Press **Upload hand-filled sheet** (or the supervisor sends **Paper sheet** from the link), then **Check this sheet**. The photo and the lines read from it are shown side by side with your record. Handwriting is often misread, so check every line with the photo and type the ones that could not be read. Then press **Compare with our record**.
 

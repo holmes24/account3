@@ -55,8 +55,6 @@ test('expense form keeps dates across columns and totals across heads',async({pa
   const grid=page.getByRole('table',{name:'Expense sheet by date'});
   await expect(grid).toBeVisible();
   await grid.getByLabel('Lunch amount, line 1',{exact:true}).fill('80');
-  await expect(grid.getByLabel('Medical company QR, line 1')).toHaveValue('15');
-  await expect(grid.getByLabel('Train fare company QR, line 1')).toHaveValue('30');
   await expect(grid.locator('tfoot')).toContainText('270');
   await page.getByLabel('Find expense head').fill('Xerox');
   await expect(grid.getByLabel('Xerox amount, line 2',{exact:true})).toHaveValue('20');

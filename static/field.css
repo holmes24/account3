@@ -67,6 +67,9 @@ main>h2:first-child,main>p:first-child{margin-top:4px}
 .choices button,.seg button,.chips button,.cats button,.days button{background:var(--sun);border:1.5px solid #c9d5d6;border-radius:12px;min-height:50px;padding:8px 12px}
 .choices button{display:flex;flex-direction:column;justify-content:center;min-height:62px;text-align:left}
 .choices+.two{margin-top:12px}
+.choices .wide{grid-column:1/-1}
+.dateNote{margin:0 0 10px;color:#4b5c5e;font-size:15px}
+.dateNote.read,.dateNote.pick{color:#0b4f4a;font-weight:600}
 [aria-pressed=true]{background:#dff3ef!important;border-color:var(--teal)!important;color:var(--deep);box-shadow:inset 0 0 0 1px var(--teal)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .hits{background:var(--sun);border:1px solid var(--line);border-radius:10px;margin-top:6px;overflow:auto}.hits.tall{max-height:46dvh}

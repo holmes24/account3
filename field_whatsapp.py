@@ -4,6 +4,7 @@ Meta calls /meta on the supervisor server. Photos then follow the same path as e
 (field_interakt): linked numbers only, one record for each message, unclear ones left to Accounts.
 """
 import hmac
+import html
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
 import field_interakt as wa
@@ -179,14 +180,15 @@ def download(media):
     return raw
 
 
-def send_reply(to, words, message):
+def send_reply(to, words, message, job=0):
     s = settings()
     if not s.get("replies"):
         return ""
     who = dict(to="+" + to) if to.isdigit() else dict(recipient=to)
     try:
         answer = graph("POST", s["phone_id"] + "/messages", s["token"], json=dict(
-            messaging_product="whatsapp", recipient_type="individual", **who, context=dict(message_id=message), type="text", text=dict(body=words)))
+            messaging_product="whatsapp", recipient_type="individual", **who, context=dict(message_id=message), type="text", text=dict(body=words),
+            biz_opaque_callback_data=f"reply-{job}"))  # Meta repeats this when it says whether the reply was delivered.
         return "Sent" if answer.get("messages") else "Not sent"
     except MetaError:
         return "Not sent"
@@ -205,7 +207,27 @@ def person(db, phone, user):
     return phone or (row["phone"] if row else user)
 
 
+def told(status):
+    """Meta accepts a reply first and says later whether it reached the phone."""
+    job = re.fullmatch(r"reply-(\d{1,12})", str(status.get("biz_opaque_callback_data") or ""))
+    what = status.get("status")
+    if not job or what not in ("delivered", "read", "failed"):
+        return
+    said = "Delivered"
+    if what == "failed":
+        error = next(iter(status.get("errors") or []), {})
+        words = (error.get("error_data") or {}).get("details") or error.get("message") or error.get("title") or "No reason given."
+        said = f"Not delivered: {str(words)[:300]} (Meta error {error.get('code', '')})"
+    with transaction() as db:
+        db.execute("UPDATE fs_interakt_job SET replied=? WHERE id=? AND via='meta'", (said, int(job[1])))
+
+
 def take(value):
+    for status in value.get("statuses") or []:
+        try:
+            told(status)
+        except (AttributeError, TypeError, KeyError):
+            continue
     names = {c.get(k): (c.get("profile") or {}).get("name") for c in value.get("contacts") or [] for k in ("wa_id", "user_id") if c.get(k)}
     for msg in value.get("messages") or []:
         try:
@@ -222,6 +244,29 @@ def take(value):
             continue  # One odd message must not hold up the others in the same delivery.
         wa.accept(lambda db: person(db, phone, user), names.get(phone) or names.get(user), event, stamp, words,
                   "meta:" + media if media else "", via="meta")
+
+
+PRIVACY = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy policy - {name}</title><style>body{{font:17px/1.6 system-ui,sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;color:#1c2733}}h1{{line-height:1.25}}h2{{font-size:1.15rem;margin-top:1.8rem}}</style></head><body>
+<h1>Privacy policy</h1><p>This page explains what {name} does with the expense bills and work sheets that field supervisors send to its WhatsApp number.</p>
+<h2>What we receive</h2><p>The mobile number and WhatsApp name of the person who writes to our number, the time, the words sent, and photos of bills, payment QR codes, expense sheets and wage sheets.
+These photos can show names, amounts and payment details.</p>
+<h2>How we use it</h2><p>Only to prepare, check and pay expenses and wages, and to reply about what was sent. We do not sell it or use it for advertising.</p>
+<h2>Who can see it</h2><p>Office staff who have a login to our accounts system. Messages reach us through WhatsApp, which belongs to Meta and has its own privacy policy.
+The records are kept on our office computer, and photos are read on that computer.</p>
+<h2>How long we keep it</h2><p>As long as it is needed for our accounts. We do not delete it automatically.</p>
+<h2>See, correct or delete your information</h2><p>Write to <a href="mailto:{contact}">{contact}</a> from your own email, or ask our accounts office. Tell us the mobile number you used.
+We may have to keep records that our accounts need, and we will tell you if so.</p></body></html>"""
+
+
+@router.get("/privacy")
+def privacy():
+    """The privacy policy page Meta asks for before an app is published. Hidden until the office has set a name and an email."""
+    with connect() as db:
+        have = {r["key"]: html.escape(r["value"]) for r in rows(db, "SELECT key,value FROM fs_link_setting WHERE key IN ('privacy_name','privacy_contact')")}
+    if len(have) < 2:
+        raise HTTPException(404)
+    return HTMLResponse(PRIVACY.format(name=have["privacy_name"], contact=have["privacy_contact"]))
 
 
 @router.get("/meta")

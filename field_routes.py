@@ -136,6 +136,19 @@ def build_public_router():
             return dict(id=x["id"], merchant=x.get("merchant") or "")
         return await run_in_threadpool(act, token, go)
 
+    @r.post("/f/{token}/api/sheet-dates")
+    async def field_sheet_dates(token: str, kind: str = Form(...), file: UploadFile = File(...)):
+        """The dates written on a sheet photo, for the supervisor to check before sending. Nothing is saved."""
+        import sheet_dates
+        bad, _, raw = await picture(token, file)
+        if bad:
+            return bad
+        require(kind in fl.KINDS, "Choose a wage sheet or an expense sheet.")
+        cycles = await run_in_threadpool(act, token, lambda db, u, sup: fl.past_periods(db, sup, kind))
+        if isinstance(cycles, JSONResponse):
+            return cycles
+        return dict(period=await run_in_threadpool(sheet_dates.read, raw, cycles, fl.today(), 14 if kind == "wage" else 31))
+
     @r.post("/f/{token}/api/paper")
     async def field_paper(token: str, kind: str = Form(...), period_start: str = Form(...), period_end: str = Form(...), ulb: str = Form(""),
                           file: UploadFile = File(...)):
@@ -283,6 +296,11 @@ def build_router(user):
                 sup = se._supervisor(db, supervisor)
                 return dict(photo=fl.office_photo(db, u, sup, period_start, period_end, name, raw))
         return await run_in_threadpool(go)
+
+    @r.post("/supervisor-submissions/photo-sheet/{bid}/dates")
+    def photo_dates(bid: int, p: dict, u=Depends(user)):
+        with transaction() as db:
+            return fl.photo_dates(db, u, bid, p)
 
     @r.post("/supervisor-submissions/photo-sheet/{bid}")
     def review_photo(bid: int, p: dict, u=Depends(user)):

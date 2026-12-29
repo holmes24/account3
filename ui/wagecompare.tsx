@@ -307,7 +307,7 @@ function Detail({id,user,back,edit,openId}:any){
   <Steps rv={rv} state={state} paid={pays?.[id]?.paid_on&&{at:pays[id].paid_on,by:pays[id].paid_by}}/>
   {(c.confirm_note||c.approve_note||c.claims.length>0||c.revises||c.closed_reason)&&<div className="kv">{c.confirm_note&&<><span>Coordinator said</span><b>{c.confirm_note}</b></>}{c.approve_note&&<><span>Approval note</span><b>{c.approve_note}</b></>}{c.claims.length>0&&<><span>Wage claims</span><b>{c.claims.map(x=>'FL-'+String(x.id).padStart(5,'0')).join(', ')}</b></>}
   {c.revises&&<><span>Revises</span><b>WC-{String(c.revises).padStart(5,'0')}</b></>}{c.closed_reason&&<><span>Closed</span><b>{c.closed_reason}</b></>}</div>}
-  {fin&&(rv.d?.can.check||c.status==='Draft')&&<button className="soft" onClick={()=>edit(c)}>{c.status==='Draft'?'Edit draft':'Correct the wages'}</button>}
+  {fin&&(rv.d?.turn&&rv.d.can.check||c.status==='Draft')&&<button className="soft" onClick={()=>edit(c)}>{c.status==='Draft'?'Edit draft':'Correct the wages'}</button>}
   {held.length>0&&<Note kind="warn"><b>On hold, not paid now:</b> {held.map((p:any)=>`${p.name} ${inr(p.amount)} (${p.hold_note})`).join(', ')}.</Note>}
   {msg&&<Note>{msg}</Note>}
  </Section>

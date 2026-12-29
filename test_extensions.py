@@ -3183,6 +3183,43 @@ class SupervisorLinks(Base):
             self.ok(phone.post(f"{api}forms/{fid}/send", json=dict(version=version)))
         return self.ok(phone.get(f"{api}forms/{fid}"))
 
+    def test_dates_are_read_from_the_sheet_photo(self):
+        from unittest.mock import patch
+        import sheet_dates
+        from datetime import date
+
+        def seen(*rows):
+            """Reader blocks: one list of (x, text) for each line."""
+            return [dict(text=t, score=.9, box=[[x, y], [x + 9 * len(t), y], [x + 9 * len(t), y + 20], [x, y + 20]])
+                    for y, row in zip(range(20, 2000, 40), rows) for x, t in row]
+        cycles = [(f"2026-{m:02d}-{a:02d}", f"2026-{m:02d}-{b:02d}") for m in range(12, 7, -1)
+                  for a, b in ((21, 30 if m in (9, 11) else 31), (11, 20), (1, 10))]
+        find = lambda *readings, **more: sheet_dates.find(readings, cycles, date(2026, 12, 29), **more)
+        clear = seen([(500, "Expenses Period : 11-10-26 520-10-26")])
+        self.assertEqual(find(clear), ("2026-10-11", "2026-10-20"), "A stray stroke before the second date")
+        unusual = seen([(500, "Expenses Period: 15-10-26 to 24-10-26")])
+        self.assertIsNone(find(unusual), "Not one of the usual periods, so one reading is not enough")
+        self.assertEqual(find(unusual, unusual), ("2026-10-15", "2026-10-24"))
+        self.assertIsNone(find(clear, seen([(500, "Expenses Period: 11-09-26 20-09-26")])), "The two readings differ")
+        self.assertIsNone(find(seen([(500, "Expenses Period: 11-10-26 31-10-26")]), seen([(500, "Expenses Period: 11-10-26 31-10-26")]), longest=14))
+        row = [(200 + 90 * n, f"{d}/12") for n, d in enumerate(range(11, 21))]
+        self.assertEqual(find(seen([(20, "Date"), *row, (1300, "Total")])), ("2026-12-11", "2026-12-20"))
+        self.assertIsNone(find(seen([(20, "Date"), *row[:4]])), "Too few days")
+        rough = seen([(500, "Expenses Period : 118l26.T0.20/2126")], [(500, "Submited Date 22l08l26")])
+        self.assertEqual(find(rough), ("2026-08-11", "2026-08-20"), "The period and the day it was handed in agree")
+        self.assertIsNone(find(rough[1:]), "One unclear place is not enough")
+        self.assertIsNone(find(seen([(50, "Hotel bill 14/10/2026"), (400, "Rs 250")])))
+
+        sid, phone, api = self.make("Dates Owner")
+        ask = lambda kind="expense": phone.post(api + "sheet-dates", data=dict(kind=kind), files={"file": ("sheet.png", self.picture(31), "image/png")})
+        with patch("photo_reader.available", return_value=True), patch("photo_reader.one_size", return_value=clear) as reader, patch("field_links.today", return_value=date(2026, 12, 29)):
+            self.assertEqual(self.ok(ask())["period"], ["2026-10-11", "2026-10-20"])
+            self.assertEqual(reader.call_count, 1, "The heading alone was enough")
+        with patch("photo_reader.available", return_value=False):
+            self.assertIsNone(self.ok(ask("wage"))["period"])
+        self.assertEqual(self.ok(phone.get(api + "home"))["forms"], [], "Nothing is saved")
+        self.assertEqual(phone.post("/f/" + "x" * 24 + "/api/sheet-dates", data=dict(kind="wage"), files={"file": ("a.png", self.picture(32), "image/png")}).status_code, 403)
+
     def test_link_is_private_and_can_be_changed(self):
         sid, phone, api = self.make("Link Owner")
         self.assertEqual(phone.get(api[:-5]).status_code, 200)
@@ -3389,6 +3426,11 @@ class SupervisorLinks(Base):
         self.assertEqual([p for p, _ in replies], [number] * 3)
         self.assertIn("Wage sheet received", replies[0][1])
         self.assertIn("Bill received", replies[1][1])
+        said = wa.reply_words("bill", "Received", "Bill #19 • ₹20.00 added to draft")
+        self.assertIn("We have received your bill of ₹20.", said)
+        self.assertIn("₹20.50.", wa.reply_words("bill", "Received", "Bill #19 • ₹20.50 added to draft"))
+        for unsure in ("Bill #18 • check in Bill photos", "Duplicate bill • already received"):
+            self.assertNotIn("₹", wa.reply_words("bill", "Received", unsure))
         self.assertIn("Accounts will check", replies[2][1])
 
     def test_ruled_receipt_is_read_without_its_lines(self):
@@ -3614,9 +3656,9 @@ class SupervisorLinks(Base):
             return pictures[url.rsplit("/", 1)[1]]
         details = dict(phone_id="11111111111", account_id="22222222222", token=token, secret=secret)
         provider = TestClient(field_app)
-        def deliver(*messages, to="11111111111", key=secret, contacts=()):
+        def deliver(*messages, to="11111111111", key=secret, contacts=(), statuses=()):
             body = json.dumps(dict(object="whatsapp_business_account", entry=[dict(id="22222222222", changes=[dict(field="messages", value=dict(
-                messaging_product="whatsapp", metadata=dict(phone_number_id=to), contacts=list(contacts), messages=list(messages)))])])).encode()
+                messaging_product="whatsapp", metadata=dict(phone_number_id=to), contacts=list(contacts), messages=list(messages), statuses=list(statuses)))])])).encode()
             return provider.post("/meta", content=body, headers={"X-Hub-Signature-256": "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()}).status_code
         def photo(n, sender=number, **more):
             return dict(dict(id=f"wamid.{n}", timestamp="1774386600", type="image", image=dict(id=n, mime_type="image/jpeg", caption="QR"), **{"from": sender} if sender else {}), **more)
@@ -3646,6 +3688,13 @@ class SupervisorLinks(Base):
                 # Meta checks the address.
                 ask = {"hub.mode": "subscribe", "hub.challenge": "12345", "hub.verify_token": box["meta"]["verify"]}
                 self.assertEqual(provider.get("/meta", params=ask).text, "12345")
+                self.assertEqual(provider.get("/privacy").status_code, 404)
+                with fw.transaction() as db:
+                    db.executemany("INSERT INTO fs_link_setting VALUES(?,?)", [("privacy_name", "Test & Co"), ("privacy_contact", "office@example.com")])
+                page = provider.get("/privacy")
+                self.assertEqual(page.status_code, 200)
+                self.assertIn("Test &amp; Co", page.text)
+                self.assertIn("mailto:office@example.com", page.text)
                 self.assertEqual(provider.get("/meta", params=dict(ask, **{"hub.verify_token": "wrong"})).status_code, 403)
                 self.assertTrue(self.ok(self.sig.get("/api/whatsapp-inbox"))["meta"]["checked"])
                 self.ok(post(self.sig, dict(replies=True)))
@@ -3660,7 +3709,17 @@ class SupervisorLinks(Base):
                 self.assertEqual([(j["kind"], j["state"], j["replied"]) for j in jobs()], [("qr", "Received", "Sent")])
                 self.assertEqual(self.ok(phone_page.get(path + "home"))["qrs"][0]["date"], "2026-03-25")
                 self.assertEqual([a[2] for a in asked if a[1].endswith("/messages")], [dict(messaging_product="whatsapp", recipient_type="individual", to="+" + number,
-                    context=dict(message_id="wamid.m1"), type="text", text=dict(body=wa.reply_words("qr", "Received", "")))])
+                    context=dict(message_id="wamid.m1"), type="text", text=dict(body=wa.reply_words("qr", "Received", "")),
+                    biz_opaque_callback_data=f"reply-{jobs()[0]['id']}")])
+                # Meta says later whether the reply reached the phone.
+                def told(**status):
+                    mark = f"reply-{jobs()[0]['id']}"
+                    self.assertEqual(deliver(statuses=[dict(id="wamid.r1", biz_opaque_callback_data=mark, **status)]), 200)
+                    return jobs()[0]["replied"]
+                self.assertEqual(told(status="sent"), "Sent")
+                self.assertEqual(told(status="delivered"), "Delivered")
+                self.assertEqual(told(status="failed", errors=[dict(code=131026, title="No", error_data=dict(details="Undeliverable."))]),
+                                 "Not delivered: Undeliverable. (Meta error 131026)")
                 # The access token ends: the photo waits, Accounts are told, and a new token brings it in.
                 bad.append(1)
                 self.assertEqual(deliver(photo("m2", None, from_user_id="IN.700")), 200)
@@ -3747,8 +3806,20 @@ class SupervisorLinks(Base):
         self.assertEqual([x["amount"] for x in entries],["45","40"])
         url=f"/api/supervisor-submissions/photo-sheet/{b['id']}"
         self.assertEqual(self.field.post(url,json={"entries":entries}).status_code,400)
+        # The supervisor chose the wrong dates: Accounts correct them, and only the photo is read again.
+        april=dict(period_start="2026-04-01",period_end="2026-04-10")
+        self.assertEqual(self.field.post(url+"/dates",json=april).status_code,400)
+        self.assertEqual(self.acct.post(url+"/dates",json=dict(april,period_end="2026-03-01")).status_code,400)
+        self.assertEqual(self.acct.post(url+"/dates",json=dict(period_start="2026-03-21",period_end="2026-03-31")).status_code,400)
+        self.ok(self.acct.post(url+"/dates",json=april))
+        with patch("sheet_reader.read",return_value=dict(rows=[dict(date="2026-04-02",category="Auto",amount="40",agrees=True)],notes=[])) as reader:
+            seen=self.ok(self.acct.get(url))
+        self.assertEqual(reader.call_args.args[1:],("2026-04-01","2026-04-10"))
+        self.assertEqual((seen["start"],seen["end"],[x["date"] for x in seen["rows"]]),("2026-04-01","2026-04-10",["2026-04-02"]))
+        self.ok(self.acct.post(url+"/dates",json=dict(period_start="2026-03-21",period_end="2026-03-31")))
         self.ok(self.acct.post(url,json={"entries":entries}))
         self.assertEqual(self.acct.post(url,json={"entries":entries}).status_code,400)
+        self.assertEqual(self.acct.post(url+"/dates",json=april).status_code,400,"Already compared")
         with connect() as db:
             self.assertEqual(db.execute("select status from fs_upload where supervisor=?",(sid,)).fetchone()[0],"Open")
 
