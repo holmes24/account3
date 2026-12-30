@@ -14,6 +14,7 @@ instead of creating a second one. Every change is kept in the sheet's history wi
 import json
 from decimal import Decimal
 
+from access import no_bank
 from database import FINANCE, amount, audit, clean, day, fmt, insert, now, one, require, rows
 
 import expense_format
@@ -63,23 +64,40 @@ def _route(text):
 TRIP_ELSEWHERE = "Same trip is on "
 
 
-def shared_trips(db, s, line):
+def _trips_on(db, day_, known):
+    """Every trip of one date, under each place it names. `known` keeps each date, so a list of sheets reads it once."""
+    if day_ not in known:
+        places = known[day_] = {}
+        for n, o in enumerate(db.execute(
+                "SELECT l.description,l.amounts,e.name,e.supervisor FROM fs_expense_line l JOIN fs_expense_sheet e ON e.id=l.sheet "
+                "WHERE l.date=? ORDER BY l.id", (day_,))):
+            theirs = _route(o["description"])
+            if not theirs:
+                continue
+            amounts = json.loads(o["amounts"])
+            if TRAVEL & set(amounts):
+                trip = (n, o["supervisor"], theirs, o["name"], o["description"], amounts)
+                for place in theirs:
+                    places.setdefault(place, []).append(trip)
+    return known[day_]
+
+
+def shared_trips(db, s, line, known=None):
     """The same trip on another supervisor's sheet: same date, a travel category on both, and the same places named."""
     mine = _route(line["description"])
     cats = TRAVEL & set(line["amounts"])
     if not mine or not cats:
         return []
     found = []
-    for o in rows(db, "SELECT l.description,l.amounts,e.id sheet,e.name,s.code FROM fs_expense_line l JOIN fs_expense_sheet e ON e.id=l.sheet "
-                      "JOIN fs_supervisor s ON s.id=e.supervisor WHERE l.date=? AND e.supervisor!=?", (line["date"], s["supervisor"])):
-        amounts = json.loads(o["amounts"])
-        theirs = _route(o["description"])
-        if not (TRAVEL & set(amounts)) or not theirs:
+    places = _trips_on(db, line["date"], {} if known is None else known)
+    trips = {trip[0]: trip for place in mine for trip in places.get(place, ())}
+    for _, (_, owner, theirs, name, description, amounts) in sorted(trips.items()):
+        if owner == s["supervisor"]:
             continue
         common = mine & theirs
         if len(common) >= min(2, len(mine), len(theirs)) and len(common) * 2 >= min(len(mine), len(theirs)):
             total = fmt(sum((Decimal(v) for k, v in amounts.items() if k in TRAVEL), Decimal(0)))
-            found.append(f"{TRIP_ELSEWHERE}{o['name']}'s sheet too ('{o['description']}', ₹{total}). Make sure it is paid only once.")
+            found.append(f"{TRIP_ELSEWHERE}{name}'s sheet too ('{description}', ₹{total}). Make sure it is paid only once.")
     return found
 READERS = FINANCE | {"Auditor"}
 WRITERS = FINANCE
@@ -105,6 +123,7 @@ CREATE TABLE IF NOT EXISTS fs_expense_history(id INTEGER PRIMARY KEY, sheet INTE
   actor INTEGER REFERENCES person, event TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', time TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_fs_period ON fs_expense_sheet(period_start DESC,id DESC);
 CREATE INDEX IF NOT EXISTS ix_fs_line_sheet ON fs_expense_line(sheet);
+CREATE INDEX IF NOT EXISTS ix_fs_line_date ON fs_expense_line(date);
 CREATE INDEX IF NOT EXISTS ix_fs_history_sheet ON fs_expense_history(sheet);
 """
 
@@ -273,11 +292,11 @@ def update_pc(db, u, pid, p):
 
 
 def reader(u):
-    require(u["role"] in READERS, "An Accounts, Signatory or Auditor login is required.")
+    require(u["role"] in READERS, "An accounts, project manager or Auditor login is required.")
 
 
 def writer(u):
-    require(u["role"] in WRITERS, "An Accounts or Signatory login is required.")
+    require(u["role"] in WRITERS, "An accounts or project manager login is required.")
 
 
 def _phone(value):
@@ -709,6 +728,10 @@ def detail(db, u, sheet_id):
     s["others"] = rows(db, "SELECT id,version,period_start,period_end,status FROM fs_expense_sheet WHERE supervisor=? AND id!=? ORDER BY period_start", (s["supervisor"], sheet_id))
     import supervisor_payments
     s["pay"] = supervisor_payments.summary(db, s)
+    if no_bank(u):  # they check the figures; the bank accounts belong to those who pay
+        s["pay"].update(bank=None, used_before=[], last_bank=None, payments=[dict(x, holder="", bank="", account_no="", ifsc="", utr="", beneficiary=None, paid_from="")
+                                                             for x in s["pay"]["payments"]])
+        s.pop("beneficiary", None)
     s["bills_awaited"] = sum(1 for x in s["lines"] if (x.get("details") or {}).get("bill_pending"))
     return s
 
@@ -795,11 +818,12 @@ def _plain(text):
     return text
 
 
-def checks(db, s):
+def checks(db, s, trips_known=None):
     """Check each amount against the dated expense rules (Rate master). Flags only: amounts are never changed here.
     Rules still awaiting Signatory confirmation are used provisionally, and the result says so."""
     from collections import defaultdict
     import expense_policies as ep
+    trips_known = {} if trips_known is None else trips_known
     by_line, eligible, over, provisional = {}, Decimal(0), Decimal(0), False
     units = defaultdict(lambda: [Decimal(0), None, []])
     company, shared = Decimal(0), 0
@@ -807,7 +831,7 @@ def checks(db, s):
     for x in s["lines"]:
         d = x.get("details") or {}
         results = []
-        trips = shared_trips(db, s, x)
+        trips = shared_trips(db, s, x, trips_known)
         if trips:
             shared += 1
             results.append(dict(category="Shared trip", rule="Shared trip check", claimed=x["total"], eligible=None, over="0", explanation=[], issues=trips))
@@ -893,7 +917,7 @@ def signed(f):
                 released=f["release"], old_balance=f["old_balance"], net_payable=fmt(-owes) if owes > 0 else f["payable"])
 
 
-def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", page=None, archived=False, summary=False):
+def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", page=None, archived=False, summary=False, count_only=False, supervisors=None):
     reader(u)
     sql = ("SELECT e.id,e.supervisor,s.code supervisor_code,e.name,e.phone,e.ulb,e.pc_name,e.period_start,e.period_end,e.submitted_on,"
            "e.version,e.modified,e.status,EXISTS(SELECT 1 FROM fs_sheet_archive a WHERE a.sheet=e.id AND a.version=e.version) archived_in_register,"
@@ -907,6 +931,8 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
         sql += " AND e.pc_name LIKE ?"; args.append(f"%{pc.strip()}%")
     if supervisor:
         sql += " AND e.supervisor=?"; args.append(int(supervisor))
+    if supervisors is not None:
+        sql += f" AND e.supervisor IN ({','.join('?' * len(supervisors))})"; args += sorted(supervisors)
     if ulb:
         sql += " AND e.ulb=?"
         args.append(ulb)
@@ -921,6 +947,8 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
         if not archived:
             sql += " AND NOT EXISTS (SELECT 1 FROM fs_sheet_archive ar WHERE ar.sheet=e.id AND ar.version=e.version)"
         count = db.execute("SELECT count(*) FROM (" + sql + ")", args).fetchone()[0]
+        if count_only:
+            return count
         page = min(page, max(0, (count - 1) // 50))
         sql += " ORDER BY e.period_start DESC,e.id DESC LIMIT 50 OFFSET ?"
         args.append(page * 50)
@@ -929,6 +957,7 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
     out = rows(db, sql, args)
     import supervisor_payments
     states = supervisor_payments.pay_states(db, [x["id"] for x in out])
+    trips_known = {}
     for x in out:
         x.update(states[x["id"]])
         # Home, approvals and payments only need live figures for submitted
@@ -940,7 +969,7 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
         lines = _lines(db, x["id"])
         x["bills_awaited"] = sum(1 for line in lines if (line.get("details") or {}).get("bill_pending"))
         _, x["total"] = _totals(lines)
-        c = checks(db, dict(supervisor=x["supervisor"], lines=lines))
+        c = checks(db, dict(supervisor=x["supervisor"], lines=lines), trips_known)
         import supervisor_settlement
         f = supervisor_settlement.figures(db, dict(x, lines=lines), c, light=True)
         x.update(company_paid=f["company_qr"], payable=f["payable"], deductions=f["deductions"], advance=f["advance"], owes=f["excess"],
@@ -949,7 +978,7 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
     if page is not None:
         # Say so when the list is empty only because of the dates chosen.
-        others = 0 if count or not (start or end) else listing(db, u, search, pc, supervisor, ulb, page=0, archived=archived)["count"]
+        others = 0 if count or not (start or end) else listing(db, u, search, pc, supervisor, ulb, page=0, archived=archived, count_only=True)
         return dict(items=out, count=count, page=page, any_dates=others)
     return out
 
@@ -1193,9 +1222,9 @@ def xlsx(db, u, sheet_id):
     money = lambda v: Decimal(v)
     block = [("Total expenses", money(st["claimed"])), ("Less deductions", -money(st["deductions"])), ("Passed amount", money(st["passed"]))]
     words = {"advance": "Less advance", "qr": "Less company QR payment", "hold": "Less amount held", "release": "Add held amount released, held",
-             "oldbal": "Less old balance (Signatory confirmed)"}
+             "oldbal": "Less old balance (confirmed)"}
     for a in st["adjustments"]:
-        label = f"{words[a['kind']]} Dt. {_ddmm(a['date'])}" + (f" ({a['reference']})" if a["reference"] else "") + (f" - {a['note']}" if a["kind"] in ("hold", "oldbal") and a["note"] else "")
+        label = f"{words[a['kind']]} Dt. {_ddmm(a['date'])}" + (f" ({a['reference']})" if a["reference"] and not no_bank(u) else "") + (f" - {a['note']}" if a["kind"] in ("hold", "oldbal") and a["note"] else "")
         block.append((label, money(a["amount"]) if a["kind"] == "release" else -money(a["amount"])))
     if Decimal(st["qr_lines"]) > 0:
         block.append(("Less lines paid by company QR", -money(st["qr_lines"])))
@@ -1208,10 +1237,11 @@ def xlsx(db, u, sheet_id):
         if label in ("Passed amount", "PAYABLE", "Net payable"):
             for c in ws[ws.max_row]:
                 c.font = Font(bold=True)
-    ws.append([])
-    ws.append(["", "BANK DETAILS (PAY TO)"])
-    ws.cell(ws.max_row, 2).font = Font(bold=True)
-    for label, value in bank_block(u, s):
+    if not no_bank(u):
+        ws.append([])
+        ws.append(["", "BANK DETAILS (PAY TO)"])
+        ws.cell(ws.max_row, 2).font = Font(bold=True)
+    for label, value in [] if no_bank(u) else bank_block(u, s):
         ws.append(["", label, value])  # the account number stays text, so Excel keeps every digit
         ws.cell(ws.max_row, 3).number_format = "@"
     if s.get("final_remark"):
@@ -1221,6 +1251,10 @@ def xlsx(db, u, sheet_id):
     ws.column_dimensions["A"].width = 12; ws.column_dimensions["B"].width = 34
     for i in range(3, len(cats) + 8):
         ws.column_dimensions[get_column_letter(i)].width = 12
+    for row in ws.iter_rows():
+        for c in row:
+            if c.data_type == "f":
+                c.data_type = "s"  # what someone typed is text, never a formula
     footer = list(ws.iter_rows(min_row=first_footer,max_col=3,values_only=True))
     expense_format.add_form(wb, s, footer)
     buf = BytesIO(); wb.save(buf)
@@ -1414,9 +1448,42 @@ def _period_records(db, supervisor, period, target):
     return result
 
 
+# Heads that people often mix up, so the same money under one of them on each sheet is probably one expense.
+ALIKE = [TRAVEL - {"Petrol"}, {"Fooding", "Breakfast", "Lunch", "Dinner"}, {"Water bottle", "Water can", "Water can purchase", "Water can rent", "Water can deposit"},
+         {"Hotel / Lodge", "Room rent", "Room rent & bills", "Room water bill", "Room electricity bill"}, {"Xerox", "Stationery"},
+         {"Porter & labour", "Porter charges", "Loading charges", "Unloading charges", "Transport expenses"},
+         {"Parking & toll", "Parking charges", "Toll tax"}, {"Repair & hardware", "Repairs", "Hardware", "Room accessories", "Mattress"}]
+ANY_HEAD = {"Other", "Miscellaneous"}
+
+
+def _alike(a, b):
+    return a == b or a in ANY_HEAD or b in ANY_HEAD or any(a in heads and b in heads for heads in ALIKE)
+
+
+def _adds_up(total, items):
+    """Two to four of the items that make exactly this total."""
+    from itertools import combinations
+    small = [x for x in items if Decimal(x["amount"]) < total][:12]
+    return next((c for n in (2, 3, 4) for c in combinations(small, n) if sum(Decimal(x["amount"]) for x in c) == total), None)
+
+
 def compare_items(recorded, uploaded, period):
+    """Rows for the accountant. Rows that are probably the same expense written differently share a `group` and say why;
+    nothing is decided for them until a person confirms."""
     rows_, rec = [], list(recorded)
     up = list(uploaded)
+    groups = []
+
+    def group(ups, recs, why):
+        groups.append((ups, recs, why))
+        for x in ups:
+            up.remove(x)
+        for x in recs:
+            rec.remove(x)
+
+    def same_route(a, b):
+        a, b = _route(a.get("description")), _route(b.get("description"))
+        return not a or not b or bool(a & b)
 
     def score(u_, r):
         # Prefer the recorded line describing the same thing (same places / words), then the closest amount.
@@ -1442,14 +1509,40 @@ def compare_items(recorded, uploaded, period):
 
     inside = lambda u_: period[0] <= u_["date"] <= period[1]
     take(inside, lambda u_, r: (u_["date"], u_["category"]) == (r["date"], r["category"]) and Decimal(u_["amount"]) == Decimal(r["amount"]), "Match")
+    for u_ in [x for x in up if inside(x)]:
+        found = [r for r in rec if r["date"] == u_["date"] and Decimal(r["amount"]) == Decimal(u_["amount"])
+                 and _alike(u_["category"], r["category"]) and same_route(u_, r)]
+        if found:
+            hit = max(found, key=lambda r: (r["category"] not in ANY_HEAD, score(u_, r)))
+            group([u_], [hit], f"Same date and amount. Our head is {hit['category']}, theirs is {u_['category']}.")
+    for alike in (lambda a, b: a == b, lambda a, b: a not in ANY_HEAD and b not in ANY_HEAD and _alike(a, b)):
+        for u_ in [x for x in up if inside(x)]:
+            parts = _adds_up(Decimal(u_["amount"]), [r for r in rec if r["date"] == u_["date"] and alike(u_["category"], r["category"])])
+            if parts:
+                group([u_], list(parts), f"Our {len(parts)} bills add up to the supervisor's ₹{_inr(Decimal(u_['amount']))}.")
+        for r in list(rec):
+            parts = _adds_up(Decimal(r["amount"]), [x for x in up if inside(x) and x["date"] == r["date"] and alike(x["category"], r["category"])])
+            if parts:
+                group(list(parts), [r], f"The supervisor's {len(parts)} amounts add up to our ₹{_inr(Decimal(r['amount']))}.")
     take(inside, lambda u_, r: (u_["date"], u_["category"]) == (r["date"], r["category"]), "Amount differs")
+    from datetime import date
+    for u_ in [x for x in up if inside(x)]:
+        gap = lambda r: (date.fromisoformat(u_["date"]) - date.fromisoformat(r["date"])).days
+        found = [r for r in rec if abs(gap(r)) == 1 and r["category"] == u_["category"] and Decimal(r["amount"]) == Decimal(u_["amount"]) and same_route(u_, r)]
+        if found:
+            hit = max(found, key=lambda r: score(u_, r))
+            group([u_], [hit], f"Same head and amount. The supervisor wrote it one day {'later' if gap(hit) > 0 else 'earlier'}.")
     for u_ in up:
         rows_.append(dict(kind="Only in upload" if inside(u_) else "Outside period", date=u_["date"], category=u_["category"], recorded=None, uploaded=u_))
     for r in rec:
         rows_.append(dict(kind="Only in records", date=r["date"], category=r["category"], recorded=r, uploaded=None))
+    for n, (ups, recs, why) in enumerate(groups, start=1):
+        rows_ += [dict(kind="Only in records", date=r["date"], category=r["category"], recorded=r, uploaded=None, group=n, why=why) for r in recs]
+        rows_ += [dict(kind="Only in upload", date=x["date"], category=x["category"], recorded=None, uploaded=x, group=n, why=why) for x in ups]
     rows_.sort(key=lambda x: (x["date"], CATEGORIES.index(x["category"]), x["kind"]))
     for i, x in enumerate(rows_, start=1):
         x["id"] = i
+        x.setdefault("group", None)
         x["decision"] = {"choice": "keep"} if x["kind"] == "Match" else {"choice": "exclude"} if x["kind"] == "Outside period" else None
         if (x["recorded"] or {}).get("protected"):
             x["decision"] = {"choice": "exclude"}
@@ -1484,8 +1577,8 @@ def _sum_by_category(items):
 
 def untouched(rows_):
     """No accountant decision yet: only the choices the comparison filled in by itself."""
-    return all(not r["decision"] or (r["decision"] == {"choice": "keep"} and r["kind"] == "Match")
-               or (r["decision"] == {"choice": "exclude"} and (r["kind"] == "Outside period" or (r["recorded"] or {}).get("protected")))
+    return all(not r.get("apart") and (not r["decision"] or (r["decision"] == {"choice": "keep"} and r["kind"] == "Match")
+               or (r["decision"] == {"choice": "exclude"} and (r["kind"] == "Outside period" or (r["recorded"] or {}).get("protected"))))
                for r in rows_)
 
 
@@ -1536,7 +1629,25 @@ def _upload(db, uid):
                 "JOIN fs_supervisor s ON s.id=f.supervisor LEFT JOIN person p ON p.id=f.uploader WHERE f.id=?", (uid,))
     x["items"], x["rows"] = json.loads(x["items"]), json.loads(x["rows"])
     x["final"] = json.loads(x["final"]) if x["final"] else None
+    if x["status"] == "Open" and x["rows"] and "group" not in x["rows"][0] and untouched(x["rows"]):
+        # Compared before likely matches were looked for, and nothing decided yet.
+        x["rows"] = compare_items([r["recorded"] for r in x["rows"] if r["recorded"]], x["items"], (x["period_start"], x["period_end"]))
     return x
+
+
+def _join(x, p):
+    """Rows that are probably one expense: confirm that they are the same (our record stays, theirs is not added again),
+    say that they are not, or undo either."""
+    known = {r["group"] for r in x["rows"] if r.get("group")}
+    for act in ("same", "apart", "undo"):
+        for n in p.get(act) or []:
+            require(n in known, "A comparison row could not be found. Reload and try again.")
+            for r in (r for r in x["rows"] if r.get("group") == n):
+                r.pop("apart", None)
+                if act == "apart":
+                    r["apart"] = True
+                if not (r["recorded"] or {}).get("protected"):
+                    r["decision"] = None if act != "same" else dict(choice="include" if r["recorded"] else "exclude", same=True, note="")
 
 
 def upload_detail(db, u, uid):
@@ -1596,10 +1707,17 @@ def decide(db, u, uid, p):
     x = _upload(db, uid)
     require(x["status"] == "Open", "A later upload of this sheet replaced this one." if x["status"] == "Replaced" else "This upload is already settled.")
     by_id = {r["id"]: r for r in x["rows"]}
+    _join(x, p)
     for key, d in (p.get("decisions") or {}).items():
         r = by_id.get(int(key))
         require(r, "A comparison row could not be found. Reload and try again.")
         require(not (r["recorded"] or {}).get("protected"), "This expense is accounted for on its original sheet.")
+        for other in x["rows"]:
+            # Deciding one row by itself means the rows are not one expense; the others wait for their own decision.
+            if r.get("group") and other.get("group") == r["group"] and not other.get("apart"):
+                other["apart"] = True
+                if (other["decision"] or {}).get("same"):
+                    other["decision"] = None
         if d is None or not d.get("choice"):
             r["decision"] = None if r["kind"] not in ("Match", "Outside period") else r["decision"]
             continue
@@ -1712,6 +1830,9 @@ def _file_photos(db, u, x, groups, sheet_id):
     line_of.update(zip([o for o, g in sorted(groups.items(), key=lambda p: p[1]["date"]) if not g["id"]], new))
     for r in x["rows"]:
         final = _final_item(r)
+        if (r["decision"] or {}).get("same") and r["uploaded"]:
+            # The same expense as our record, so its bill photo belongs on that line.
+            final = next((f for f in (_final_item(o) for o in x["rows"] if o.get("group") == r["group"] and o["recorded"]) if f), None)
         for bid in (r["uploaded"] or {}).get("photos") or []:
             if final:
                 db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
@@ -1793,9 +1914,9 @@ def print_html(db, u, sheet_id):
             <tfoot><tr><th>TOTAL</th>{totals}<td class=n>{rs(total)}</td></tr></tfoot></table>""")
     block = [("Total expenses claimed", rs(st["claimed"])), ("Less deductions (cuts on the lines)", "− " + rs(st["deductions"])), ("Passed amount", rs(st["passed"]))]
     words = {"advance": "Less advance", "qr": "Less company QR payment", "hold": "Less amount held", "release": "Add held amount released",
-             "oldbal": "Less old balance (Signatory confirmed)"}
+             "oldbal": "Less old balance (confirmed)"}
     for a in st["adjustments"]:
-        label = f"{words[a['kind']]} Dt. {_ddmm(a['date'])}" + (f" ({a['reference']})" if a["reference"] else "") + (f": {a['note']}" if a["kind"] == "oldbal" and a["note"] else "")
+        label = f"{words[a['kind']]} Dt. {_ddmm(a['date'])}" + (f" ({a['reference']})" if a["reference"] and not no_bank(u) else "") + (f": {a['note']}" if a["kind"] == "oldbal" and a["note"] else "")
         block.append((label, ("+ " if a["kind"] == "release" else "− ") + rs(a["amount"])))
     if Decimal(st["qr_lines"]) > 0:
         block.append(("Less lines paid by company QR", "− " + rs(st["qr_lines"])))
@@ -1809,7 +1930,8 @@ def print_html(db, u, sheet_id):
         settle += f"<tr class=pay><td>SUPERVISOR OWES (MINUS, STAYS ON ADVANCES)</td><td class=n>− {rs(st['excess'])}</td></tr>"
     else:
         settle += f"<tr class=pay><td>PAYABLE TO SUPERVISOR</td><td class=n>{rs(st['payable'])}</td></tr>"
-    bank = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in bank_block(u, s))
+    bank = "" if no_bank(u) else ("<table class=bank><tr><th colspan=2>BANK DETAILS (PAY TO)</th></tr>"
+                                  + "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in bank_block(u, s)) + "</table>")
     status = (s.get("pay") or {}).get("status") or "Draft"
     import review_flow as rf
     done = {x["stage"]: x for x in rf.steps(db, rf.EXPENSE, sheet_id)}
@@ -1817,7 +1939,7 @@ def print_html(db, u, sheet_id):
         x = done.get(stage)
         return f"{fallback}<br><small>{e(x['person_name'] + (' for ' + x['on_behalf'] if x['on_behalf'] else ''))}, {_ddmm(rf.local_day(x['at']).isoformat())}</small>" if x else fallback
     approved = (s.get("pay") or {}).get("approved_by") or ""
-    signs = "".join(f"<div>{t}</div>" for t in [signer("First check", "First check (Accounts)"), signer("Second check", "Second check (Accounts)"),
+    signs = "".join(f"<div>{t}</div>" for t in [signer("First check", "First check"), signer("Second check", "Second check"),
                                                  signer(rf.COORD, "Coordinator"), "Authorised signatory" + (f"<br><small>{e(approved)}</small>" if approved else "")])
     remark = f"<p class=remark><b>Narration / remark:</b> {e(s['final_remark'])}</p>" if s.get("final_remark") else ""
     return f"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Expense sheet {e(s['supervisor_code'])} {_ddmm(s['period_start'])}</title>
@@ -1839,6 +1961,6 @@ table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #888;paddin
 <table class=hdr>{head}</table>
 {''.join(tables)}
 <div class=foot><div class=settle><table>{settle}</table>
-<table class=bank><tr><th colspan=2>BANK DETAILS (PAY TO)</th></tr>{bank}</table></div>
+{bank}</div>
 <div class=sign>{signs}</div></div>{remark}
 </body></html>"""

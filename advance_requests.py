@@ -1,6 +1,6 @@
 """Asking for an advance: the money is given only after it is checked, verified and approved.
 
-    Asked for -> First check (Accounts) -> Second check (Verifier) -> Signatory approval -> Accounts pays
+    Asked for -> First check (junior accounts) -> Second check (accountant) -> project manager approves -> paid
 
 Accounts asks for a supervisor, or the supervisor's own coordinator does. The checks, remarks, waiting time and
 notices are the same ones wage and expense sheets use (review_flow). Paying it writes the advance into the
@@ -123,14 +123,16 @@ def act(db, u, aid, p):
     """change (amount, while it is checked), approve, reject, pay."""
     from accounts import finance, payer, sign
     import review_flow as rf
+    from access import only
     a = get(db, aid)
     what, note = clean(p.get("action"), 20), clean(p.get("note"), 500)
+    only(u, what, {"approve", "reject"})
     require(int(p.get("version") or 0) == a["version"], "This request changed since you opened it. Reload and try again.")
     if what == "change":
         finance(u)
         stage = rf.current_stage(db, ENTITY, a["id"])
         require(stage in rf.CHECKS, "The amount can change only during the first or second check.")
-        rf.may_check(db, u, ENTITY, a["id"], stage)
+        rf.may_correct(db, u, ENTITY, a["id"], stage)
         n = _money(p.get("amount"))
         require(fmt(n) != a["amount"], "The amount is the same.")
         require(len(note) >= 3, "Write why the amount changes.")
@@ -143,7 +145,7 @@ def act(db, u, aid, p):
     elif what == "reject":
         finance(u)
         require(a["status"] in ("Submitted", "Approved"), "This request is already closed.")
-        require(a["status"] == "Submitted" or u["role"] == "Signatory", "Only a Signatory can cancel an approved advance.")
+        require(a["status"] == "Submitted" or u["role"] == "Signatory", "Only the project manager can cancel an approved advance.")
         require(len(note) >= 3, "Write the reason. It is kept with the request.")
         rf.void(db, ENTITY, a["id"], "Rejected: " + note)
         _write(db, u, a, "Rejected the advance", note, status="Rejected", status_note=note)

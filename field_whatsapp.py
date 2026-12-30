@@ -26,7 +26,7 @@ GRAPH = "https://graph.facebook.com/" + os.getenv("FIELD_WA_VERSION", "v27.0") +
 FILE = DATA / "secrets" / "meta_whatsapp.json"
 VERIFY_FILE = DATA / "secrets" / "meta_verify"
 META_HOSTS = (".fbsbx.com", ".facebook.com", ".fbcdn.net", ".whatsapp.net", ".whatsapp.com")
-TOKEN_ENDED = "Meta does not accept the access token any more. A Signatory must paste a new one under Connection. Photos sent in the last 7 days will then come in."
+TOKEN_ENDED = "Meta does not accept the access token any more. The project manager must paste a new one under Connection. Photos sent in the last 7 days will then come in."
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fs_meta_user(user TEXT PRIMARY KEY, phone TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fs_meta_state(id INTEGER PRIMARY KEY CHECK(id=1), checked TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '');
@@ -93,7 +93,7 @@ def set_problem(text):
 
 def save(user, p):
     """Keep the settings only after Meta itself has accepted them."""
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     old = settings()
     new = {k: str(p.get(k) or "").strip() or old.get(k, "") for k in ("phone_id", "account_id", "token", "secret")}
     require(re.fullmatch(r"\d{8,25}", new["phone_id"]), "Copy the Phone number ID from Meta. It is a long number, not the phone number itself.")
@@ -117,7 +117,7 @@ def save(user, p):
 
 def register(user, pin):
     """A new number must be switched on for this connection once, with a 6-digit PIN the office chooses."""
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     pin, s = str(pin or "").strip(), settings()
     require(s, "Save the details from Meta first.")
     require(re.fullmatch(r"\d{6}", pin), "Enter a 6-digit PIN.")
@@ -133,7 +133,7 @@ def register(user, pin):
 
 
 def change(db, user, p):
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     s = settings()
     if p.get("stop"):
         waiting = db.execute("SELECT count(*) FROM fs_interakt_job WHERE via='meta' AND state IN ('Waiting','Reading')").fetchone()[0]

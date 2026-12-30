@@ -35,7 +35,7 @@ def save_pass(value):
 
 
 def sign_in(user, p):
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     parts = urlsplit(str(p.get("address") or "").strip())
     require(parts.scheme == "https" and parts.hostname and "." in parts.hostname and not parts.username, "Enter the attendance website address. It starts with https://")
     base = f"https://{parts.netloc}"
@@ -58,7 +58,7 @@ def sign_in(user, p):
 
 
 def stop_reading(db, user):
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     PASS_FILE.unlink(missing_ok=True)
     db.execute("DELETE FROM fs_attendance_read")
     audit(db, user["id"], "Stopped reading supervisor photos from attendance", "fs_link", None)

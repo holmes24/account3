@@ -6,21 +6,21 @@ type Step={title:string,text:string,go:[string,string?],label:string};
 const FLOW:{h:string,when:string,steps:Step[]}[]=[
  {h:'1. Set up once',when:'First day',steps:[
   {title:'Add your team',text:'Add the people who sign in. Supervisor and PC names for expenses are added as you type them on a bill.',go:['Workspace setup'],label:'Settings'},
-  {title:'Check the expense limits',text:'Auto chart, petrol per km, room items and water. The Signatory approves each limit.',go:['Rate master'],label:'Settings → Expense limits'},
+  {title:'Check the expense limits',text:'Auto chart, petrol per km, room items and water. The project manager approves each limit.',go:['Rate master'],label:'Settings → Expense limits'},
   {title:'Save bank accounts',text:'One entry per account. The account holder may be a relative of the worker.',go:['Wages','Bank details'],label:'Wages → Bank details'},
  ]},
  {h:'2. Field supervisor expenses',when:'As bills arrive',steps:[
   {title:'Type in the paper bill',text:'Press “Enter bill”. Type the supervisor and PC names; new names are added for you.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
   {title:'Compare with the supervisor’s Excel',text:'Upload their sheet; each line is matched by date, category and amount.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
-  {title:'Settle and send for checking',text:'Open the sheet, enter cuts and advances, then press “Send for checking”.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
-  {title:'Check, review and approve',text:'Expenses: first check, second check, coordinator, then Signatory. Wages and advances skip the coordinator. Each should take no more than 3 working days.',go:['Approvals'],label:'Approvals'},
+  {title:'Settle and send for checking',text:'Open the sheet, enter cuts and advances, choose the bank account, then press “Send for checking”.',go:['Expenses','Supervisor expenses'],label:'Expenses → Supervisor expenses'},
+  {title:'Check, review and approve',text:'Expenses: first check, second check, coordinator, then project manager. Wages and advances skip the coordinator. Each should take no more than 3 working days.',go:['Approvals'],label:'Approvals'},
  ]},
  {h:'3. Wages',when:'Weekly, usually Wednesday',steps:[
   {title:'Get counts from Scanify',text:'Choose the ULB and the dates.',go:['Scanify Data'],label:'Scanify counts'},
   {title:'Make the wage sheet',text:'Press “New regular wage sheet” (or FE wages), check the counts and rates, then send it.',go:['Wages','Scanify wages'],label:'Wages'},
  ]},
- {h:'4. Approve',when:'Signatory',steps:[
-  {title:'See everything waiting',text:'Wage sheets, supervisor expense sheets and claims waiting for approval are listed together.',go:['Approvals'],label:'Approvals'},
+ {h:'4. Approve',when:'Project manager',steps:[
+  {title:'The final approver decides',text:'Checked sheets go to the project manager by themselves. Approvals shows where each sheet is.',go:['Approvals'],label:'Approvals'},
  ]},
  {h:'5. Pay',when:'After approval',steps:[
   {title:'Download the bank payment sheet',text:'One Excel for all approved sheets of the week.',go:['Expenses','Pay supervisors'],label:'Expenses → Pay supervisors'},
@@ -33,17 +33,17 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
  ]},
 ];
 const ROLES=[
- ['Accounts','Types in bills, makes wage sheets and asks for advances. Makes the first check. After approval, adds bank details, pays (bank transfer, UPI, cash) and records the reference.'],
- ['Verifier','Makes the second check: verifies each sheet, corrects it and finalises it for the Signatory. Can send it back to the first check with the reason. Cannot pay or change bank details.'],
- ['Coordinator (PC)','Reviews the expense sheets of their own supervisors, answers questions on wage sheets, approves weekly fooding and asks for advances.'],
- ['Signatory','Gives the final approval for advances, expenses and wages. Can hold one worker’s pay, ask the coordinator, or send a sheet back with the reason.'],
+ ['Junior accounts','Types in bills, makes wage sheets and asks for advances. Chooses the bank account before sending a sheet for checking. Makes the first check. After approval, pays (bank transfer, UPI, cash) and records it.'],
+ ['Accountant','Makes the second check. Opens and corrects everything: drafts, bills, QR payments, bank details, payments and reports. When satisfied, passes the sheet on; otherwise sends it back with the reason.'],
+ ['Coordinator (PC)','Sees only their own team. Reviews the expense sheets of their own supervisors, answers questions on wage sheets, approves weekly fooding and asks for advances.'],
+ ['Project manager','Gives the final approval for expenses, wages, fooding and advances. Sees only sheets waiting for that approval and approved sheets. Can hold an amount or a person, ask a question, or send a sheet back with the reason. Does not pay.'],
  ['Analyser / auditor','Reads reports on the Reports page and checks “Who did what”. Can download Excel and PDF but cannot change records.'],
 ];
 const WORDS=[
  ['ULB','The town or city body the work is for, for example Panvel Mahanagar Palika.'],
  ['PC','Project Coordinator: the person responsible for a group of field supervisors.'],
  ['Field supervisor (FS)','Works in the field and claims expenses. Each gets a fixed code such as FS-0001.'],
- ['Signatory','The person who approves sheets and payments.'],
+ ['Project manager','The person who gives the final approval.'],
  ['Settlement','The final payable on an expense sheet after cuts, advances and company-paid amounts.'],
  ['Expense limits','The most allowed for each expense. Flags never change an amount by themselves.'],
  ['Scanify','The scanning app the plate counts and FE work come from.'],
@@ -62,21 +62,31 @@ const CASES=[
 function More({title,sub,rows,children}:any){return <details className="panel fold"><summary>{title}</summary><div className="wb-body">{sub&&<p className="muted">{sub}</p>}<dl className="guideList">{rows.map(([k,v]:any)=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{children}</div></details>}
 const TEAM_FLOW=[
  {title:'Look over expense sheets',text:'After the second check a sheet comes to you. Open it, see every bill, write a remark for any bill not submitted, then finish your review.',go:['Expenses'],label:'Expenses'},
- {title:'Answer questions',text:'Accounts, the Verifier or the Signatory can ask you about a sheet. The question is on your Home page.',go:['Overview'],label:'Home'},
+ {title:'Answer questions',text:'The accounts team or the project manager can ask you about a sheet. The question is on your Home page.',go:['Overview'],label:'Home'},
  {title:'Approve weekly fooding',text:'Tick your people, then approve or hold them for the week.',go:['Fooding'],label:'Fooding'},
  {title:'Ask for an advance',text:'Choose who needs it, the amount, the reason and the date. You can follow it until it is paid.',go:['Advances'],label:'Advances'},
  {title:'See wage sheets',text:'Wage sheets of your ULBs, and where each one is now. They do not wait for you.',go:['Wages'],label:'Wages'},
 ];
+const CHECK_FLOW=[
+ {title:'Open a sheet from “Your turn”',text:'Home lists the sheets that finished the first check and now wait for you. You can also open and correct a sheet before that.',go:['Overview'],label:'Home'},
+ {title:'Check expenses',text:'Compare each bill with its line. Correct an amount in the line, or send the sheet back with the reason.',go:['Expenses'],label:'Expenses'},
+ {title:'Check wages',text:'Look at the counts that differ, the rate and the amount of each worker.',go:['Wages'],label:'Wages'},
+ {title:'Check advances',text:'Look at the amount, the reason and any earlier advance that is still open.',go:['Advances'],label:'Advances'},
+ {title:'Finish',text:'Press “Mark second check done”. An expense sheet goes to its coordinator, if it has one, then to the project manager. Wages and advances go straight to the project manager.',go:['Overview'],label:'Home'},
+];
 export function GettingStarted({go,role}:any){
- if(role==='PCS')return <section className="panel wb-section"><header className="wb-head"><div><h2>Your work as a coordinator</h2><p className="muted">Click a step to open its page.</p></div></header>
-  <div className="guideFlow">{TEAM_FLOW.map(st=><button key={st.title} className="guideStep" onClick={()=>go(...st.go)}><b>{st.title}</b><small>{st.text}</small><span className="linklike">{st.label} <ChevronRight size={13}/></span></button>)}</div></section>;
+ const own=role==='PCS'?TEAM_FLOW:role==='Verifier'?CHECK_FLOW:null;
+ const mine=own&&<section className="panel wb-section"><header className="wb-head"><div><h2>{role==='PCS'?'Your work as a coordinator':'Your work as the accountant'}</h2><p className="muted">Click a step to open its page.</p></div></header>
+  <div className="guideFlow">{own.map(st=><button key={st.title} className="guideStep" onClick={()=>go(...st.go)}><b>{st.title}</b><small>{st.text}</small><span className="linklike">{st.label} <ChevronRight size={13}/></span></button>)}</div></section>;
+ if(role==='PCS')return mine;
  return <>
+  {mine}
   <section className="panel wb-section"><header className="wb-head"><div><h2>Your week in FieldLedger</h2><p className="muted">Follow the steps in order. Click a step to open its page.</p></div></header>
    <div className="guideFlow">{FLOW.map(g=><div className="guideCol" key={g.h}><div className="guideHead"><b>{g.h}</b><small>{g.when}</small></div>
     {g.steps.map(st=><button key={st.title} className="guideStep" onClick={()=>go(...st.go)}><b>{st.title}</b><small>{st.text}</small><span className="linklike">{st.label} <ChevronRight size={13}/></span></button>)}</div>)}</div>
   </section>
   <More title="How to record cash, QR, advances and part payments" rows={CASES}><button className="soft small" onClick={()=>go('Expenses','Supervisor expenses')}>Open Supervisor expenses <ChevronRight size={13}/></button></More>
-  <More title="Who does what" sub={role&&`You are signed in as ${role}.`} rows={ROLES}/>
+  <More title="Who does what" sub={role&&`You are signed in as ${({Accounts:'junior accounts',Verifier:'the accountant',Signatory:'the project manager'} as any)[role]||role}.`} rows={ROLES}/>
   <More title="Words used in FieldLedger" rows={WORDS}/>
  </>;
 }

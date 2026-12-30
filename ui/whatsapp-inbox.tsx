@@ -86,7 +86,7 @@ function MoveForm({job,close,done}:any){
 }
 
 /* Three ways for messages to come in. Only the chosen one's steps are shown. */
-function Connection({d,done}:any){
+export function Connection({d,done}:any){
  const ways=[['meta','Meta direct',d.meta.on],['interakt','Interakt',d.connected],['attendance','Attendance website',!!d.attendance]] as [string,string,boolean][];
  const [way,W]=useState(ways.find(w=>w[2])?.[0]||'meta');
  return <><div className="wa-ways" role="group" aria-label="How messages come in">{ways.map(([k,name,on])=><button key={k} aria-pressed={way===k} className={way===k?'primary':'soft'} onClick={()=>W(k)}>{name}{on&&<span className="pill good">On</span>}</button>)}</div>

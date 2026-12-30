@@ -172,6 +172,8 @@ def roster_action(db, u, ident, p):
         "Reject": ({"Draft", "Pending coordinator review", "Coordinator confirmed", "On hold"}, "Rejected"),
     }
     require(action in transitions, "Choose a valid roster action.")
+    from access import only
+    only(u, action, {"Approve", "Hold", "Reject"})
     allowed, target = transitions[action]
     if isinstance(allowed, str):
         require(r["status"] == allowed, "This roster is not at the right step for that action.")

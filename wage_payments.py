@@ -124,7 +124,7 @@ def hold(db, u, pid, p):
         require(len(note) >= 3, "Write why this payment is held.")
     else:
         require(y["hold_note"], f"{y['name']} is not on hold.")
-        require(u["role"] == "Signatory" or y["hold_by"] == u["id"], "Only the person who held this payment, or a Signatory, can release it.")
+        require(u["role"] == "Signatory" or y["hold_by"] == u["id"], "Only the person who held this payment, or the project manager, can release it.")
     db.execute("UPDATE wage_comparison_payee SET hold_note=?,hold_by=? WHERE id=?", (note if on else "", u["id"] if on else None, pid))
     audit(db, u["id"], "Held a worker's wages" if on else "Released a worker's wages", "wage_comparison", y["comparison"],
           f"{y['name']} Rs.{y['amount']}" + (f": {note}" if note else ""))

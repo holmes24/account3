@@ -2,7 +2,7 @@ import React from 'react';
 import {api} from './lib';
 import {useLoad} from './workbench';
 
-const PART:any={Accounts:'first check and payment',Verifier:'second check',PCS:'coordinator',Signatory:'final approval'};
+const PART:any={Accounts:'junior accounts, first check',Verifier:'accountant, second check',PCS:'coordinator',Signatory:'project manager, final approval'};
 /** Practice data only: change to another sample person in one step, to follow a sheet from login to login. */
 export function DemoSwitch({user,moved}:any){
  const [d]=useLoad<any>('demo/people',[user?.id]);

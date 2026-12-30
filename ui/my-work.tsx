@@ -8,7 +8,7 @@ const STEP:any={'First check':'First check','Second check':'Second check','Coord
 export const partOf=(u:any)=>{const d=u?.duties||{};
  if(d.coordinate)return 'You look over your supervisors’ expense sheets before the final approval, answer questions, and ask for advances.';
  if(d.approve&&!d.check)return 'You give the final approval. Send a sheet back with the reason, or ask the coordinator, when something is not clear.';
- if(d.verify&&!d.check)return 'You make the second check: verify each sheet, correct it and finalise it for the Signatory.';
+ if(d.verify&&!d.check)return 'You make the second check. When you are satisfied, an expense sheet goes to its coordinator, if it has one, then to the project manager. Wages and advances go straight to the project manager. You can also open and correct everything else.';
  if(d.check&&!d.approve)return d.verify?'You make the first and second check, then pay what is approved.':'You make the first check, then pay what is approved.';
  return ''};
 const range=(r:any)=>r.entity==='fs_advance_ask'?`Needed by ${ddmmyyyy(r.period_from)}`:`${ddmmyyyy(r.period_from)} to ${ddmmyyyy(r.period_to)}`;

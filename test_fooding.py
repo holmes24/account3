@@ -141,7 +141,7 @@ class WeeklyFooding(Base):
                                                       "Coordinator One approved 1 person: Aa Worker"])
         self.ok(self.acct.post(f"/api/weekly-fooding/notices/{notes[0]['notice']}/seen"))
         self.assertEqual(len([x for x in self.ok(self.acct.get("/api/review/notices"))["items"] if x["type"] == "fooding"]), 2)
-        self.refused(self.act(self.acct, "Approve", ["Aa Worker"]), "signatory")
+        self.refused(self.act(self.acct, "Approve", ["Aa Worker"]), "project manager")
         self.ok(self.act(self.sig, "Approve", ["Aa Worker", "Cc Worker"]))
         self.ok(self.act(self.acct, "Cancel", ["Dd Worker"], note="Not needed this week"))
         self.assertEqual(self.week()["Dd Worker"]["status"], "Cancelled")
@@ -236,7 +236,7 @@ class WeeklyFooding(Base):
                            ("T", "New Nagar", "Mismatch Person", "Coordinator One", "Approve", 5, (50, 80, None), None, "210 Rs/- Per Day"),
                            ("T", "New Nagar", "New  Person", "Coordinator One", "Approve", 6, (50, 100, 100), None, "")])
         send = lambda client, raw=raw, **data: client.post("/api/weekly-fooding/upload", files={"file": ("list.xlsx", raw)}, data=data)
-        self.refused(send(self.pc1), "Accounts or Signatory")
+        self.refused(send(self.pc1), "accounts or project manager")
         seen = self.ok(send(self.acct))
         rows = {x["row"]: x for x in seen["rows"]}
         self.assertEqual((seen["week_start"], seen["save"], len(rows)), (NEXT, 4, 6))
@@ -275,7 +275,7 @@ class WeeklyFooding(Base):
         self.ok(self.acct.post("/api/weekly-fooding/prepare", json=dict(week_start=THIS)))
         self.assertIn("Role Worker", self.week(client=self.aud))
         for client in (self.pc1, self.aud):
-            self.refused(client.post("/api/weekly-fooding/prepare", json=dict(week_start=NEXT)), "Accounts or Signatory")
+            self.refused(client.post("/api/weekly-fooding/prepare", json=dict(week_start=NEXT)), "accounts or project manager")
         self.assertEqual(TestClient(app).get("/api/weekly-fooding").status_code, 401)
         import supervisor_expenses as se
         with connect() as db:
@@ -326,7 +326,7 @@ class EndOfCycleSheets(Base):
         with mock.patch("sheet_reader.read", return_value=found):
             got = self.ok(self.acct.get(f"/api/supervisor-submissions/photo-sheet/{bid}"))
         self.assertEqual((got["rows"][0]["amount"], got["recorded"][0]["amount"]), ("720", "120"))
-        self.refused(self.pc1.get(f"/api/supervisor-submissions/photo-sheet/{bid}"), "Signatory or Auditor login")
+        self.refused(self.pc1.get(f"/api/supervisor-submissions/photo-sheet/{bid}"), "project manager or Auditor login")
         self.ok(self.acct.post(f"/api/supervisor-submissions/photo-sheet/{bid}", json=dict(entries=[dict(date="2026-11-02", category="Xerox", amount="120", paid="me"),
                                                                                                     dict(date="2026-11-04", category="Courier", amount="60", paid="me")])))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))

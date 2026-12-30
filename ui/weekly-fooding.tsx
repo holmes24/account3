@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ChevronLeft,ChevronRight,Download,Plus,Upload} from 'lucide-react';
-import {api,Modal,sum,FIN} from './lib';
+import {api,Modal,sum,FIN,isPayer} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {PAY_MODES} from './supervisor-settlement';
@@ -56,7 +56,7 @@ export function WeeklyList({user,week,setWeek}:any){
  const chosen=items.filter(r=>ticked.includes(r.id));
  const acts=coordinator?COORDINATOR:finance?[...(user.role==='Signatory'?[SIGN]:[]),...ACCOUNTS]:[];
  const possible=acts.filter(a=>chosen.length&&chosen.every(a.ok));
- const payable=finance&&chosen.length>0&&chosen.every(r=>r.status==='Approved for payment');
+ const payable=isPayer(user)&&chosen.length>0&&chosen.every(r=>r.status==='Approved for payment');
  const run=async(a:Act,reason='')=>{await api('weekly-fooding/action',{action:a.action,note:reason,items:chosen.map(r=>({id:r.id,version:r.version}))});M(`${a.label}: ${people(chosen.length)}. Nobody else on the list was changed.`);T([]);Ask(null);N('');await load()};
  const done=async(text:string)=>{B(null);T([]);M(text);await load()};
  const FILTERS=['Everyone',...['Draft','With coordinator','Coordinator approved','Approved for payment','Paid','Nothing to pay'].filter(s=>d?.counts?.[s]),...(items.some(isHeld)?['On hold']:[]),...(d?.counts?.Cancelled?['Cancelled']:[])];

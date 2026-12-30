@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Dep
 from fastapi.responses import JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+import access
 from accounts import *
 from intake import enqueue, extract, safe_archive, work, MAX_BYTES, EXT
 from comparison import compare, save_wage_check
@@ -71,8 +72,11 @@ def user(req:Request):
     token=req.cookies.get("fl_session","")
     with connect() as db:
         r=db.execute("SELECT p.* FROM session s JOIN account a ON a.id=s.account JOIN person p ON p.id=a.person WHERE s.token=? AND s.expires>?",(hashlib.sha256(token.encode()).hexdigest(),int(time.time()))).fetchone()
-    if not r: raise HTTPException(401,"Please sign in to the workspace.")
-    return dict(r)
+        if not r: raise HTTPException(401,"Please sign in to the workspace.")
+        u=dict(r)
+        try: access.gate(db,u,req.method,req.scope["path"])
+        except PermissionError as e: raise HTTPException(403,str(e))
+    return u
 
 def issue(db,account):
     key=secrets.token_urlsafe(36)
@@ -86,7 +90,9 @@ def issue(db,account):
 def session(req:Request):
     with connect() as db: setup=db.execute("SELECT count(*) FROM account").fetchone()[0]==0
     try: who=user(req)
-    except HTTPException: who=None
+    except HTTPException as e:
+        if e.status_code!=401: raise
+        who=None
     if who:
         import review_flow
         with connect() as db: who=dict(who,duties=review_flow.duties(db,who))
@@ -105,6 +111,8 @@ from team_expenses import build_router as build_team_router
 app.include_router(build_team_router(user))
 from advance_requests import build_router as build_advance_requests_router
 app.include_router(build_advance_requests_router(user))
+from approver import build_router as build_approver_router
+app.include_router(build_approver_router(user))
 from weekly_fooding import build_router as build_fooding_router
 app.include_router(build_fooding_router(user))
 from v2_api import build_v2_router
@@ -154,6 +162,10 @@ def logout(req:Request):
     res=JSONResponse({"ok":True}); res.delete_cookie("fl_session"); return res
 
 def state(db,u):
+    if u.get("approver"):  # the final approver needs only the list of people, to give out logins
+        logins={r[0] for r in db.execute("SELECT person FROM account")}
+        return dict({k:[] for k in ("batches","claims","documents","payments","mappings","beneficiaries","rates")},scanify=dict(mode="unconfigured",employees=[]),
+                    people=[dict(p,login=p["id"] in logins) for p in rows(db,"SELECT id,name,role,pcs,ulb,state,city FROM person ORDER BY name")])
     fin=u["role"] in FINANCE
     people=[p for p in rows(db,"SELECT * FROM person ORDER BY name") if fin or p["id"] in {u["id"],u["pcs"]} or p["pcs"]==u["id"]]
     claims=[c for c in rows(db,"SELECT * FROM claim ORDER BY id DESC") if visible(u,c)]
@@ -319,7 +331,7 @@ def export(kind:str="All",start:str="",end:str="",pcs:str="",person:str="",ulb:s
     with connect() as db:
         s=state(db,u); names={x["id"]:x["name"] for x in s["people"]}
         bank=kind=="Bank sheet"
-        if bank: sign(u)
+        if bank: payer(u)
         hdr=["Claim","Register","Employee","PCS","ULB","From","To","Description","Status","Claimed","Approved deductions","Allocated","Balance","Employee ID","Total Code","Designation","Submitted date"]
         if bank: hdr+=["Beneficiary","Account number","IFSC","Bank"]
         data=[hdr]

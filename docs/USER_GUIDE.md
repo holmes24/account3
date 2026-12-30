@@ -2,7 +2,18 @@
 
 Dates show as DD/MM/YYYY and amounts in ₹.
 
-## 1. Set up Scanify (Signatory)
+## Who opens what
+
+| Login | Works on | Does not see |
+|---|---|---|
+| Junior accounts | Bills, QR payments, wage sheets, fooding list, **first check**, bank details, payments, reports | The second check and the final approval |
+| Accountant | **Second check**, with full access: every draft, bill, QR payment, bank account, payment and report. Can correct a sheet already during the first check | The final approval button |
+| Coordinator (PC) | **Third**, for expense sheets that have a coordinator. Own team: expense sheets, wage sheets, fooding, advances | Other teams, bank details, payments |
+| Project manager | **Final approval**: **To approve** and **Approved**, and the lists **Expenses**, **Wages**, **Fooding** and **Advances** with filters, the full sheet, Excel and print (without bank accounts) | Drafts, sheets being checked, bills, QR, bank details, payments, reports |
+
+The project manager gives out logins under their own name at the bottom of the menu, **Logins and settings**.
+
+## 1. Set up Scanify (project manager)
 
 1. **More → Scanify connection.** Paste the bearer token and select **Save token** (or have IT set `SCANIFY_TOKEN`).
 2. Check the endpoints. Leave **house url** empty until the provider confirms it.
@@ -24,14 +35,14 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 1. **Wages → Wage sheets → New comparison.** Pick the ULB, exact period, wage type and the Scanify snapshot (or Accounts workbook).
 2. Enter each worker or shared team, the supervisor counts per category, the Accounts rate and payees. For a shared team, every payee is shown separately; each is rounded half-up to the rupee.
 3. The table shows Field, Accounts and Accepted (lower) counts per category, differences highlighted, and unique plates counted once.
-4. Clear all **blocking issues**, then **Submit for approval**. The snapshot is locked.
-5. The assigned coordinator selects **Confirm**; the Signatory then **Approves**. Return, Reject and Revise need a note.
+4. Clear all **blocking issues**, choose the **bank account** of every worker, then **Send for checking**. **Use last time’s accounts** fills the account each worker had on their last sheet; check the names. If a worker has none, press **Send without it** and write why. The snapshot is locked.
+5. Junior accounts marks the first check, the accountant marks the second check, then the project manager **Approves**. Wage sheets do not wait for the coordinator; ask them a question on the sheet when something is unclear. Return, Reject and Revise need a note.
 6. Download **Excel** or **PDF**. Optionally **Create wage claims** for linked payees. Approval is not payment: record the transfer under **Payments**.
 
 ## 5. Expenses
 
-- **More → Expense limits.** Select **Load reference policies** to load the SOP rates as *Pending*. A Signatory confirms each with an effective date. Only confirmed policies are used.
-- On an expense claim, **Verify against expense policies** shows eligible amounts per line, manual-review flags (car without authorization, auto over 23.50 km, native-place water/fooding) and duplicate bills. **Propose deductions** creates *Proposed* deductions only; a Signatory decides them.
+- **More → Expense limits.** Select **Load reference policies** to load the SOP rates as *Pending*. The project manager confirms each with an effective date. Only confirmed policies are used.
+- On an expense claim, **Verify against expense policies** shows eligible amounts per line, manual-review flags (car without authorization, auto over 23.50 km, native-place water/fooding) and duplicate bills. **Propose deductions** creates *Proposed* deductions only; the project manager decides them.
 - **Uploaded files → open a file.** Correct extracted fields, then **Verify**. Every correction is kept with its before and after values. Verified records are locked unless reopened.
 
 ## 6. Weekly fooding
@@ -41,7 +52,7 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 1. **Fooding staff** holds the list of people: name, ULB, coordinator, breakfast, lunch and dinner rates, and bank account. A person is entered once.
 2. Press **Prepare this week** to put everyone on the week, or **Upload fooding list (Excel)** to use the office's present format. The upload shows every row first and saves nothing until you press **Save … people as draft**. It works out days × rate itself, skips people with no days, keeps the hold, and warns when the rates and the remark do not match.
 3. Tick people and press **Send to coordinator**. The coordinator signs in, sees only their own people, and approves or holds each one. A hold needs a reason. Accounts get a notice.
-4. The Signatory ticks the people the coordinator approved and presses **Approve for payment**. Holding or cancelling one person never stops the others.
+4. The project manager ticks the people the coordinator approved and presses **Approve for payment**. Holding or cancelling one person never stops the others.
 5. **Excel list to sign** prints the list for signature. **Bank payment sheet** gives the bank file with one narration for each person.
 6. After paying at the bank, tick the people, press **Record payment**. No UTR is needed. FieldLedger never sends money. A payment written by mistake can be cancelled with a reason and stays in the history.
 7. If someone was on leave in a week already approved, press **Leave** on that week. The amount comes off that person's next list by itself.
@@ -58,7 +69,7 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 
 ## 9. Reports and audit
 
-**Reports → Reports to download** has 15 reports with ULB, employee, coordinator, date and status filters, exported as Excel or PDF. **Who did what** lists every important action. The **Auditor** role can read registers, reports and the audit log and can record allocations, attach evidence and review individual expense lines under **Expenses → Expense audit**. The Signatory decides proposed deductions.
+**Reports → Reports to download** has 15 reports with ULB, employee, coordinator, date and status filters, exported as Excel or PDF. **Who did what** lists every important action. The **Auditor** role can read registers, reports and the audit log and can record allocations, attach evidence and review individual expense lines under **Expenses → Expense audit**. The project manager decides proposed deductions.
 
 ## Supervisor sheets at the end of the cycle
 

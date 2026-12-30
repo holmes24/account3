@@ -24,12 +24,12 @@ def own_sheet(db, u, sheet_id):
     return dict(u, role=READ_AS)
 
 
-def expenses(db, u):
+def expenses(db, u, summary=False):
     import review_flow as rf
     import supervisor_expenses as se
     coordinator(u)
     mine = supervisors(db, u)
-    found = [x for s in sorted(mine) for x in se.listing(db, dict(u, role=READ_AS), supervisor=s)]
+    found = se.listing(db, dict(u, role=READ_AS), supervisors=mine, summary=summary)
     turns = {t["id"]: t for t in rf.waiting(db, u) if t["entity"] == rf.EXPENSE}
     for x in found:
         t = turns.get(x["id"]) or {}
@@ -42,7 +42,7 @@ def expense(db, u, sheet_id):
     import supervisor_expenses as se
     s = se.detail(db, own_sheet(db, u, sheet_id), sheet_id)
     last4 = lambda x: dict(x, account_no=str(x.get("account_no") or "")[-4:], ifsc="") if x else x
-    s["pay"].update(bank=last4(s["pay"]["bank"]), payments=[last4(x) for x in s["pay"]["payments"]], used_before=[])
+    s["pay"].update(bank=last4(s["pay"]["bank"]), payments=[last4(x) for x in s["pay"]["payments"]], used_before=[], last_bank=None)
     s.pop("beneficiary", None)
     # History keeps who did what and when. Account holders and another supervisor's code stay with the office.
     for h in s["history"]:
@@ -82,9 +82,9 @@ def build_router(user):
     r = APIRouter(prefix="/api/team")
 
     @r.get("/expenses")
-    def get_expenses(u=Depends(user)):
+    def get_expenses(summary: bool = False, u=Depends(user)):
         with connect() as db:
-            return expenses(db, u)
+            return expenses(db, u, summary)
 
     @r.get("/expenses/{sheet_id}")
     def get_expense(sheet_id: int, u=Depends(user)):

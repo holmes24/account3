@@ -457,11 +457,15 @@ def add_adjustment(db, u, sheet_id, p):
     import supervisor_expenses as se
     s = _sheet_for_change(db, u, sheet_id, p, hold=p.get("kind") == "hold")
     kind = clean(p.get("kind"), 10)
+    from access import only
+    only(u, kind, {"hold"})
     require(kind in KINDS, "Choose what to take off or add: advance, company QR payment, hold or release of a hold.")
     if kind == "oldbal":
         # An old balance the supervisor owes (from earlier sheets or advances not accounted) is taken off this sheet
-        # only with a Signatory's confirmation.
-        require(u["role"] == "Signatory", "Only a Signatory can confirm taking an old balance off this sheet.")
+        # only with the project manager's confirmation.
+        # Where the project manager only gives the final approval, Accounts take it off and the project manager sees it on the sheet.
+        from access import others_do_it_all
+        require(u["role"] == "Signatory" or others_do_it_all(db), "Only the project manager can confirm taking an old balance off this sheet.")
         require(len(clean(p.get("note"), 300)) >= 3, "Say which old balance this is (for example: advance of 02/10 not settled).")
     detail = se.detail(db, u, sheet_id)
     room = _d(detail["settlement"]["net"])

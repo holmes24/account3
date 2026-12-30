@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {ChevronRight,Plus} from 'lucide-react';
-import {api,dateStr,Modal,FIN,PAYERS} from './lib';
+import {api,dateStr,Modal,FIN,isPayer} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,ddmmyyyy,stamp} from './workbench';
 import {PAY_MODES} from './supervisor-settlement';
 import {ReviewPanel} from './review-flow';
@@ -47,9 +47,9 @@ function Request({id,user,close,changed}:any){
    <div><span>Asked by</span><b style={{fontSize:'1rem'}}>{a.author_name}</b><small>{stamp(a.created)}</small></div></div>
   <p className="mt"><b>For:</b> {a.purpose}</p>
   {a.status_note&&<Note kind="warn">Rejected: {a.status_note}</Note>}
-  {rv?.turn&&rv.can.check&&<div className="row gap wrap mt"><L label="Change the amount (₹)"><input inputMode="decimal" value={amount??a.amount} onChange={x=>A(x.target.value)}/></L>
+  {rv?.can.correct&&(rv.turn||user?.role==='Verifier')&&<div className="row gap wrap mt"><L label="Change the amount (₹)"><input inputMode="decimal" value={amount??a.amount} onChange={x=>A(x.target.value)}/></L>
    {unsaved&&<><L label="Why"><input value={note} onChange={x=>N(x.target.value)} placeholder="e.g. earlier advance not settled"/></L><div style={{alignSelf:'end'}}><Busy cls="soft" label="Save amount" run={act('change',{amount})}/></div></>}</div>}
-  {approved&&PAYERS.includes(user.role)&&<div className="paybar" id="advance-pay"><div className="paybar-sum"><b>Record the payment</b><small>Approved by {a.approved_name}</small></div>
+  {approved&&isPayer(user)&&<div className="paybar" id="advance-pay"><div className="paybar-sum"><b>Record the payment</b><small>Approved by {a.approved_name}</small></div>
    <L label="How paid"><select value={pay.mode} onChange={x=>P({...pay,mode:x.target.value})}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
    <L label="Paid on"><input type="date" max={dateStr()} value={pay.date} onChange={x=>P({...pay,date:x.target.value})}/></L>
    <L label="Paid from"><input value={pay.paid_from} onChange={x=>P({...pay,paid_from:x.target.value})}/></L>
@@ -59,7 +59,7 @@ function Request({id,user,close,changed}:any){
   <details className="mt"><summary className="muted small">History</summary><DataTable search={false} rows={a.history} cols={[{key:'time',label:'Time',render:(r:any)=>stamp(r.time)},{key:'name',label:'By'},{key:'event',label:'What'},{key:'detail',label:'Details'}]}/></details>
   <ActionBar rv={review} user={user} state={a.status} changed={done} unsaved={unsaved} unsavedText="Save the new amount first."
    approve={user.role==='Signatory'?{label:`Approve ${inr(a.amount)}`,run:act('approve')}:null}
-   pay={approved&&PAYERS.includes(user.role)&&user.duties?.pay?{amount:inr(a.amount),label:'Go to payment',run:()=>document.getElementById('advance-pay')?.scrollIntoView({behavior:'smooth',block:'center'})}:null}
+   pay={approved&&isPayer(user)&&user.duties?.pay?{amount:inr(a.amount),label:'Go to payment',run:()=>document.getElementById('advance-pay')?.scrollIntoView({behavior:'smooth',block:'center'})}:null}
    menu={[a.status==='Submitted'&&FIN.includes(user.role)&&{label:'Reject this advance',help:'No money is given.',danger:true,ask:'Reject this advance? Type the reason.',run:reject},
     approved&&user.role==='Signatory'&&{label:'Cancel this advance',help:'No money is given.',danger:true,ask:'Cancel this approved advance? Type the reason.',run:reject}]}/>
  </div></Modal>;
@@ -69,8 +69,8 @@ export function AdvanceRequests({user,openId,clearOpenId}:any){
  const [all,setAll]=useState(user?.role==='PCS'),[d,err,load]=useLoad<any>('advance-requests'+(all?'?all=1':''),[all]);
  const [ask,Ask_]=useState(false),[id,Id]=useState<number|null>(null);
  useEffect(()=>{if(openId){Id(openId);clearOpenId()}},[openId]);
- const may=[...FIN,'PCS'].includes(user?.role);
- return <Section title="Advance requests" sub="Ask, first check, second check, Signatory approval, then Accounts pays." actions={may&&<button className="primary" onClick={()=>Ask_(true)}><Plus size={15}/>Ask for an advance</button>}>
+ const may=['Accounts','Verifier','Signatory','PCS'].includes(user?.role);
+ return <Section title="Advance requests" sub="Ask, first check, second check, final approval, then payment." actions={may&&<button className="primary" onClick={()=>Ask_(true)}><Plus size={15}/>Ask for an advance</button>}>
   <label className="small"><input type="checkbox" checked={all} onChange={x=>setAll(x.target.checked)}/> Show paid and rejected too</label>
   <ErrorText e={err}/>
   <DataTable rows={d?.items||[]} onRow={(r:any)=>Id(r.id)} empty="No advance is waiting." cols={[

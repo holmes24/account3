@@ -42,7 +42,8 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
  const mineNow=turn||(state==='Approved'&&pay)||(state==='Draft'&&send);
  const [w]=useLoad<any>(d&&!mineNow&&openNext?'review/waiting':null,[d?.stage,state,rv.id]);
  if(rv.err)return <div className="actionbar"><ErrorText e={rv.err}/></div>;
- if(!d)return <div className="actionbar"><p>Loading…</p></div>;
+ // Just after sending, the sheet is already submitted but its steps are still being fetched.
+ if(!d||(state==='Submitted'&&!d.stage))return <div className="actionbar"><p>Loading…</p></div>;
  if(fix&&(fix.count>0||fix.error))return <div className="actionbar mine" role="region" aria-label="What to do now">
   <div className="say"><b>{fix.title||`${fix.count} bill${fix.count===1?'':'s'} changed`}</b><span>{fix.text||'Save the changes. Then you can finish your check.'}</span></div>
   <div className="do"><button type="button" className="primary" data-save disabled={fix.busy} onClick={fix.save}>{(fix.working??fix.busy)?'Saving…':fix.label||'Save changes'}</button><button type="button" className="soft" onClick={fix.undo}>Undo</button></div>
@@ -52,9 +53,10 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
  const next=(w?.items||[]).find((x:any)=>x.mine&&!(x.id===rv.id&&x.entity===d.sheet.entity));
  const remarks=d.open_remarks>0;
  let title='',text='',main:any=null,asked=false;
- const cont=!!d.can.coordinator,writing=cont&&(turn||record);
- if(state==='Draft'){title=send?'Your turn: finish the sheet and send it':'This sheet is not sent for checking yet';text=send?(send.why||'When every bill is entered, send it for the first check.'):'Accounts is still entering the bills.';
-  main=send&&<Busy label="Send for checking" disabled={!!send.why} run={send.run}/>}
+ const cont=!!d.can.coordinator,writing=cont&&(turn||record),noBank=state==='Draft'&&send&&!send.why&&send.bank;
+ if(state==='Draft'){title=send?'Your turn: finish the sheet and send it':'This sheet is not sent for checking yet';text=send?(send.why||(noBank?`${noBank.text} Add it, then send the sheet for checking.`:'When every bill is entered, send it for the first check.')):'Accounts is still entering the bills.';
+  if(noBank)title='Your turn: add the bank account';
+  main=noBank?<>{noBank.go&&<button className="primary" onClick={noBank.go}>Add bank account</button>}<button className="soft" onClick={()=>Why({label:'Send for checking',text:'',ask:'Why is there no bank account? e.g. paid in cash',send:true})}>Send without it</button></>:send&&<Busy label="Send for checking" disabled={!!send.why} run={()=>send.run('')}/>}
  else if(state==='Rejected'){title='This sheet is rejected';text='Nothing is paid. The reason is written above.'}
  else if(state==='Paid'){title='Finished: this is paid';text='Nothing more to do.'}
  else if(state==='Approved'){title=pay?`Your turn: pay ${pay.amount}`:'Approved, waiting for payment';text=pay?'It is approved. Pay it, then record the payment.':`${either(d.people?.Payment)||'Accounts'} pays it now.`;
@@ -65,11 +67,11 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
    :at==='Coordinator review'?(pcs?'These are your supervisor’s expenses. Write what you checked, and the reason for any bill not submitted.':`${coord} has no login. Ask on a call and write the answer here.`)
    :remarks?`${d.open_remarks} remark${d.open_remarks===1?'':'s'} must be answered and closed before you can approve.`:'Both checks are done. Approve it, or send it back with the reason.'}
  else{title=who?`Now with ${who}: ${lower(at)}`:`Waiting for the ${lower(at)}`;
-  text=waitingText||(user?.duties?.pay?'Nothing for you to do now. It comes back to you for payment after the final approval.':'Nothing for you to do now.');
+  text=waitingText||(d.can.correct&&!d.can.check&&Object.keys(d.proposal||{}).length>0?'The coordinator proposed deductions. Junior accounts decides them at the first check, then the sheet comes to you.':d.can.correct&&user?.role==='Verifier'?'You can already open and correct this sheet. It comes to you after the first check.':user?.duties?.pay?'Nothing for you to do now. It comes back to you for payment after the final approval.':'Nothing for you to do now.');
   if(d.to_do&&state==='Submitted'){const answer=d.to_do.action==='Answer it';asked=true;title=answer?`Your turn: answer ${d.to_do.by||'the remark'}`:'Your turn: read the answer and close the remark';
    text=`“${d.to_do.text}”`+(who?` The sheet is with ${who} (${lower(at)}).`:'');
    main=<button className="primary" onClick={()=>document.getElementById('sheet-remarks')?.scrollIntoView({behavior:'smooth',block:'center'})}>{answer?'Go to the question':'Go to the remark'}</button>}
-  else if(!who&&at==='Second check')text='No other login can do the second check. Add a Verifier in Settings, Team.'}
+  else if(!who&&at==='Second check')text='No other login can do the second check. Add an accountant in Settings, Team.'}
  const stepLabel=(Object.keys(rv.edits).length?'Save edits and mark ':'Mark ')+String(at).toLowerCase()+' done';
  const run=()=>rv.doStep(changed);
  // The final approver can do a check when the checker is away. Until then it is not offered as a step for them.
@@ -78,8 +80,8 @@ export function ActionBar({rv,user,state,changed,unsaved,unsavedText,send,approv
   <div className="say" role="status">{rv.said&&<span className="said"><Check size={14}/>{rv.said}</span>}<b>{title}</b><span>{turn&&unsaved?<b>{unsavedText||'Save or undo your bill changes first.'}</b>:text}</span>
    {d.sent_back&&state==='Submitted'&&<span className="fs-red">{d.sent_back.text}</span>}</div>
   <div className="do">
-   {why?<><input className="grow" autoFocus value={why.text} onChange={x=>Why({...why,text:x.target.value})} placeholder={why.ask} aria-label={why.label+': reason'}/>
-     <button className={why.danger?'danger':'primary'} disabled={why.text.trim().length<3} onClick={async()=>{rv.E('');try{await why.run(why.text.trim());rv.Said('');Why(null)}catch(x:any){rv.E(x.message)}}}>{why.label}</button><button className="textbtn" onClick={()=>Why(null)}>Cancel</button></>
+   {why&&(!why.send||noBank)?<><input className="grow" autoFocus value={why.text} onChange={x=>Why({...why,text:x.target.value})} placeholder={why.ask} aria-label={why.label+': reason'}/>
+     <button className={why.danger?'danger':'primary'} disabled={why.text.trim().length<3} onClick={async()=>{rv.E('');try{await (why.send?send.run:why.run)(why.text.trim());rv.Said('');Why(null)}catch(x:any){rv.E(x.message)}}}>{why.label}</button><button className="textbtn" onClick={()=>Why(null)}>Cancel</button></>
    :back!==null?<><input className="grow" autoFocus value={back} onChange={x=>Back(x.target.value)} placeholder="What must be corrected?" aria-label="Reason for sending back"/>
      <button className="primary" disabled={back.trim().length<3} onClick={async()=>{if(await rv.sendBack(back,changed))Back(null)}}>Send back</button><button className="textbtn" onClick={()=>Back(null)}>Cancel</button></>
    :<>

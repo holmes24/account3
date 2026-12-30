@@ -171,7 +171,7 @@ with TestClient(app) as sig:
 
     def wage_step(client, cid, action, note=""):
         version = ok(acct.get(f"/api/wage-comparisons/{cid}"))["version"]
-        ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, version=version, note=note)))
+        ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, version=version, note=note, bank_note="Bank account comes later")))
 
     paid = wages(CITY, -5, [team("Team 1", (700, 50, 30, 4, 5), (710, 48, 31, 4, 5), ["Vikas More", "Sunita Jadhav"])])
     wage_step(acct, paid, "Submit"); checked("wage", paid); wage_step(sig, paid, "Approve", "Counts checked with the field book")
@@ -199,7 +199,7 @@ with TestClient(app) as sig:
     sheet = lambda sid: ok(acct.get(f"/api/supervisor-expenses/{sid}"))
 
     def expense_step(client, sid, action, note=""):
-        ok(client.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=action, version=sheet(sid)["version"], note=note)))
+        ok(client.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=action, version=sheet(sid)["version"], note=note, bank_note="Bank account comes later")))
 
     expense("Sagar Bhosale", CITY, [current(0, "Petrol", 106, "Office to ward 4 and back", km="50", tracko_km="42"), current(1, "Auto", 150, "Bus stand to site office", km="3"),
                                     current(1, "Xerox", 95, "Copies of field sheets"), current(2, "Courier", 220, "Books sent to head office")], now_start, now_end)
@@ -236,10 +236,10 @@ with TestClient(app) as sig:
 
 Open:  {SITE}   (double-click "{'Start red design demo.cmd' if RED else 'Start demo.cmd'}" first)
 
-Accounts (first check, pays):      accounts   or   accounts2
-Verifier (second check):           verifier
+Junior accounts (first check):     accounts   or   accounts2
+Accountant (second check):         verifier
 Coordinator (own team's sheets):   pc
-Signatory (final approval):        signatory
+Project manager (final approval):  signatory
 Password for all of them: {PASSWORD}
 
 A new password is made each time "Reset demo.cmd" is run.

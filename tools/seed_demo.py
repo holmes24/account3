@@ -74,7 +74,7 @@ with TestClient(app) as sig:
     def act(client, cid, action, note=""):
         if action in ("Approve", "Confirm"):
             check("wage", cid)
-        ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, version=version(cid), note=note)))
+        ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, version=version(cid), note=note, bank_note="Bank account comes later")))
 
     # Wage sheets in every state.
     a = sheet("Demo Nagar Parishad", "2026-11-02", "2026-11-08", [
@@ -112,12 +112,12 @@ with TestClient(app) as sig:
         dict(date="2026-11-05", description="Courier to head office", amounts={"Courier": "180"}),
         dict(date="2026-11-09", description="Room water cans", amounts={"Water can": "260"})])
     v = ok(acct.get(f"/api/supervisor-expenses/{s1}"))["version"]
-    ok(acct.post(f"/api/supervisor-expenses/{s1}/action", json=dict(action="Submit", version=v)))
+    ok(acct.post(f"/api/supervisor-expenses/{s1}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v)))
     s2 = fs("Neha Kulkarni", "Sample Nagar Panchayat", "2026-11-01", "2026-11-15", [
         dict(date="2026-11-02", description="Stationery", amounts={"Stationery": "420"}),
         dict(date="2026-11-06", description="Xerox", amounts={"Xerox": "150"})])
     v = ok(acct.get(f"/api/supervisor-expenses/{s2}"))["version"]
-    ok(acct.post(f"/api/supervisor-expenses/{s2}/action", json=dict(action="Submit", version=v)))
+    ok(acct.post(f"/api/supervisor-expenses/{s2}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v)))
     check("expense", s2)
     ok(acct.post(f"/api/review/expense/{s2}/step", json=dict(stage="Coordinator review", note="PC confirmed on call")))
     ok(sig.post(f"/api/supervisor-expenses/{s2}/action", json=dict(action="Approve", note="Bills seen")))

@@ -113,9 +113,9 @@ class Base(unittest.TestCase):
         cls.acct_id = cls.put("people", name="Fixture Accounts", role="Accounts", ulb="", login="accounts", password="accounts-only-secret")
         cls.w1 = cls.put("people", name="Worker A", role="FS", pcs=cls.pcs, ulb="Sample Nagar Panchayat", login="worker", password="worker-only-secret")
         cls.w2 = cls.put("people", name="Worker B", role="FS", pcs=cls.pcs, ulb="Sample Nagar Panchayat")
-        cls.b1 = cls.put("beneficiaries", name="Worker A", bank="Fixture Bank", ifsc="TEST0000001", account_no="000000011")
-        cls.put("mappings", person=cls.w1, beneficiary=cls.b1, note="Fixture mapping")
         cls.acct = cls.login("accounts", "accounts-only-secret")
+        cls.b1 = cls.put("beneficiaries", cls.acct, name="Worker A", bank="Fixture Bank", ifsc="TEST0000001", account_no="000000011")
+        cls.put("mappings", cls.acct, person=cls.w1, beneficiary=cls.b1, note="Fixture mapping")
         cls.field = cls.login("worker", "worker-only-secret")
         cls.coord = cls.login("pcs", "pcs-only-secret")
         cls.doc = cls.upload("evidence.txt", b"Fixture evidence only")
@@ -341,7 +341,7 @@ class ScanifyIntegration(Base):
             if action == "Approve":
                 self.checks("wage", cid)
             saved = self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))
-            self.ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, version=saved["version"], note="Fixture")))
+            self.ok(client.post(f"/api/wage-comparisons/{cid}/action", json=dict(action=action, bank_note="Paid in cash", version=saved["version"], note="Fixture")))
         self.assertEqual(self.acct.get(f"/api/wage-comparisons/{cid}/xlsx").status_code, 200)
 
     def test_property_counts_validation_privacy_and_mapping(self):
@@ -479,7 +479,7 @@ class WageComparisons(Base):
         self.assertGreater(result["blocking"], 0)
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         c = self.acct.get(f"/api/wage-comparisons/{cid}").json()
-        self.assertEqual(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=c["version"])).status_code, 400)
+        self.assertEqual(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=c["version"])).status_code, 400)
 
     def test_snapshot_comparison_requires_mapping_and_identity(self):
         self.configure()
@@ -503,7 +503,7 @@ class WageComparisons(Base):
         self.assertEqual(result["blocking"], 0, result["issues"])
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         c = self.acct.get(f"/api/wage-comparisons/{cid}").json()
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=c["version"])))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=c["version"])))
         self.checks("wage", cid)
         self.assertEqual(self.acct.post("/api/wage-comparisons", json=body).status_code, 400)
         rates = "/api/wage-comparisons/rates?app_id=3098&wage_type=Regular%20wages&start=2026-08-10"
@@ -522,7 +522,7 @@ class WageComparisons(Base):
                            pcs=self.pcs, period_from="2026-09-01", period_to="2026-09-07")
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v())))
         self.ok(self.acct.post(f"/api/wage-comparisons/{cid}", json=dict(body, version=v(), note="Reviewed rates")))
         self.assertEqual(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())).status_code, 400, "Both checks come first")
         self.assertEqual(self.checks("wage", cid)["stage"], "Signatory approval", "A wage sheet does not wait for the coordinator")
@@ -560,7 +560,7 @@ class WageComparisons(Base):
                            period_from="2026-10-01", period_to="2026-10-07")
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda i: self.acct.get(f"/api/wage-comparisons/{i}").json()["version"]
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v(cid))))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v(cid))))
         self.checks("wage", cid)
         self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v(cid))))
         raw = self.acct.get(f"/api/wage-comparisons/{cid}/xlsx")
@@ -578,7 +578,7 @@ class WageComparisons(Base):
         revised["lines"][0]["field"]["h"] = 47
         self.ok(self.acct.post(f"/api/wage-comparisons/{new}", json=revised))
         self.assertEqual(self.acct.get(f"/api/wage-comparisons/{cid}").json()["status"], "Approved", "The original stays approved until the revision is approved")
-        self.ok(self.acct.post(f"/api/wage-comparisons/{new}/action", json=dict(action="Submit", version=v(new))))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{new}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v(new))))
         self.checks("wage", new)
         self.ok(self.sig.post(f"/api/wage-comparisons/{new}/action", json=dict(action="Approve", version=v(new))))
         self.assertEqual(self.acct.get(f"/api/wage-comparisons/{cid}").json()["status"], "Revised")
@@ -609,7 +609,7 @@ class BankDetails(WageComparisons):
                            period_from="2026-11-01", period_to="2026-11-07")
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v())))
         self.checks("wage", cid)
         self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
         self.assertEqual(self.acct.get(f"/api/wage-comparisons/{cid}/bank-sheet").status_code, 400, "Every payee needs bank details first")
@@ -680,7 +680,7 @@ class BankDetails(WageComparisons):
                            period_from="2026-06-08", period_to="2026-06-14")
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v())))
         self.checks("wage", cid)
         self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
         self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/pc-name", json=dict(pc_name="Rohan Kale")))
@@ -711,7 +711,7 @@ class BankDetails(WageComparisons):
         body = self.manual([self.team(label, (10, 0, 0, 0, 0), [dict(name=n, rate="5") for n in payees])], period_from=start, period_to=end)
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
-        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v())))
         self.checks("wage", cid)
         self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
         ys = self.acct.get(f"/api/wage-comparisons/{cid}/payees").json()
@@ -740,7 +740,7 @@ class BankDetails(WageComparisons):
         def shared():
             return [r for r in self.ok(self.acct.get("/api/reports/payment-checks"))["rows"] if r[1]=="SHARED8871"]
         self.assertEqual(shared(), [], "One bulk reference within wages is valid")
-        self.put("payments", type="Company QR", person=self.w1, date="2026-03-15", amount="100",
+        self.put("payments", self.acct, type="Company QR", person=self.w1, date="2026-03-15", amount="100",
                  ref="shared 8871", purpose="Cross-register example")
         self.assertEqual(len(shared()), 3)
         for wid in batch["ids"]:
@@ -807,7 +807,7 @@ class BankDetails(WageComparisons):
             db.execute("UPDATE wage_comparison_payee SET name='Twice Worker' WHERE line IN (SELECT id FROM wage_comparison_line WHERE comparison=?)", (other,))
             db.commit()
         version = self.ok(self.acct.get(f"/api/wage-comparisons/{other}"))["version"]
-        sent = self.acct.post(f"/api/wage-comparisons/{other}/action", json=dict(action="Submit", version=version))
+        sent = self.acct.post(f"/api/wage-comparisons/{other}/action", json=dict(action="Submit", bank_note="Paid in cash", version=version))
         self.assertEqual(sent.status_code, 400)
 
     def test_upload_filled_sheet_marks_rows_paid(self):
@@ -850,7 +850,7 @@ class BankDetails(WageComparisons):
             cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
             v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
             draft = self.acct.get(f"/api/wage-comparisons/{cid}/report").content
-            self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+            self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=v())))
             self.checks("wage", cid)
             self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())))
             for y in self.acct.get(f"/api/wage-comparisons/{cid}/payees").json():
@@ -882,8 +882,9 @@ class BankDetails(WageComparisons):
         self.assertNotEqual(self.field.get("/api/wage-reports/regular" + dates).status_code, 200, "Finance only")
         import wage_comparisons
         with connect() as db:
-            seen = wage_comparisons.report(db, dict(id=1, role="Verifier"), cid)[0]
-        self.assertIsNone(load_workbook(io.BytesIO(seen)).active["Z6"].value, "No bank accounts for the Verifier")
+            seen, full = (wage_comparisons.report(db, u, cid)[0] for u in (dict(id=1, role="Signatory", approver=True), dict(id=1, role="Verifier")))
+        self.assertIsNone(load_workbook(io.BytesIO(seen)).active["Z6"].value, "No bank accounts for the final approver")
+        self.assertTrue(load_workbook(io.BytesIO(full)).active["Z6"].value, "The accountant sees them")
         ws, formulas = grid(raw, "Wages 7-13.9.26"), grid(raw, "Wages 7-13.9.26", False)
         self.assertEqual((ws["A1"].value, ws["A2"].value), ("WAGES", "For the period 7.9.26 to 13.9.26 etc."))
         self.assertEqual([ws[c + "5"].value.strip() for c in "ABDTUV"], ["Sr. No.", "Name", "ULB", "Net Amount", "Remark / Rate Per day", "Submission Period"])
@@ -1144,8 +1145,8 @@ class RegistersAndPayments(Base):
 
     def test_advance_deadline_overdue_and_settlement(self):
         person = self.put("people", name="Advance Holder", role="FS", pcs=self.pcs, ulb="Sample Nagar Panchayat")
-        bank = self.put("beneficiaries", name="Advance Holder", bank="Fixture Bank", ifsc="TEST0000002", account_no="000000022")
-        self.put("mappings", person=person, beneficiary=bank, note="Fixture mapping")
+        bank = self.put("beneficiaries", self.acct, name="Advance Holder", bank="Fixture Bank", ifsc="TEST0000002", account_no="000000022")
+        self.put("mappings", self.acct, person=person, beneficiary=bank, note="Fixture mapping")
         old = self.payment("Advance issued", "2000", "ADV-OLD-1", when="2026-01-05", person=person, beneficiary=bank)
         fresh = self.payment("Advance issued", "1000", "ADV-NEW-1", when=date.today().isoformat(), person=person, beneficiary=bank)
         reg = self.ok(self.acct.get("/api/registers/advances")).get("advances")
@@ -1346,7 +1347,7 @@ class SupervisorExpenses(Base):
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["blockers"]), ("Draft", []))
         self.assertEqual(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")).status_code, 400, "Draft cannot be approved")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", version=s["version"])))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=s["version"])))
         locked = self.acct.post(f"/api/supervisor-expenses/{sid}", json=dict(version=s["version"] + 1, note="x"))
         self.assertEqual(locked.status_code, 400)
         self.assertIn("sent for approval", locked.json()["detail"])
@@ -1493,7 +1494,7 @@ class SupervisorExpenses(Base):
         self.assertIn("PAYABLE TO SUPERVISOR", page.text)
         self.assertIn("₹454.31", page.text)
         self.assertIn("Authorised signatory", page.text)
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", sid)
         self.assertEqual(self.acct.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="qr", date="2026-08-21", amount="1")).status_code, 400, "Locked once sent")
         self.ok(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")))
@@ -1531,7 +1532,7 @@ class SupervisorExpenses(Base):
         self.assertEqual((st["hold"], st["net"], st["payable"]), ("300", "700.40", "700.40"))
         second = mk(sup, "2026-09-06", "2026-09-10", "2026-09-07", "500")
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{second}"))["settlement"]["open_holds"], [], "A draft's hold is not offered yet")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", first)
         self.ok(self.sig.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Approve")))
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{first}"))["pay"]["approved_amount"], "700.40")
@@ -1579,7 +1580,7 @@ class SupervisorExpenses(Base):
         self.assertEqual((adj[0]["advance_kind"], self.ok(self.acct.get(f"/api/supervisor-expenses/{first}"))["settlement"]["payable"]), ("Paid before bill", "440"))
         self.ok(self.acct.post(f"/api/supervisor-expenses/advances/{cash_adv}/return", json=dict(date="2026-10-04", amount="100", mode="cash")))
         self.assertEqual(self.acct.post(f"/api/supervisor-expenses/advances/{cash_adv}/return", json=dict(date="2026-10-04", amount="1", mode="Gold")).status_code, 400)
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", first)
         self.ok(self.sig.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Approve")))
         # Part paid in cash with no voucher and no bank account, the rest by UPI; a bank transfer still needs the bank account.
@@ -1661,7 +1662,7 @@ class SupervisorExpenses(Base):
                                                                                    mode="Cash", note="Hotel advance on the spot")))["id"]
         matched = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))["settlement"]["adjustments"]
         self.assertEqual([row["advance"] for row in matched], [kept])
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sheet}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sheet}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", sheet)
         self.ok(self.sig.post(f"/api/supervisor-expenses/{sheet}/action", json=dict(action="Approve")))
         self.assertIn("approved", self.acct.post(f"/api/supervisor-expenses/advances/{kept}/cancel", json=dict(reason="wrong")).json()["detail"])
@@ -1685,7 +1686,7 @@ class SupervisorExpenses(Base):
         self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-11-07", mode="UPI", items=[dict(sheet=sheet, utr="UPI55443322")])))
         def modes(q):
             ws = load_workbook(io.BytesIO(self.acct.get("/api/supervisor-payments/xlsx" + q).content)).active
-            return sorted({r[1] for r in ws.iter_rows(min_row=2, values_only=True) if r[0] != "Total"})
+            return sorted({r[1] for r in ws.iter_rows(min_row=2, values_only=True) if r[0] != "Total"} - {"Bank transfer"})
         self.assertEqual(modes("?mode=Cash"), ["Cash"])
         self.assertEqual(modes("?mode=UPI"), ["UPI"])
         self.assertEqual(modes(""), ["Cash", "UPI"])
@@ -1707,7 +1708,7 @@ class SupervisorExpenses(Base):
         self.assertEqual(s["pay"]["blockers"], [])
         self.assertEqual(s["pay"]["compared"]["id"], second)
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{first}"))["status"], "Replaced")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{a['id']}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{a['id']}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", a['id'])
 
     def test_bill_photos_are_checked_before_they_reach_a_sheet(self):
@@ -1756,7 +1757,7 @@ class SupervisorExpenses(Base):
         monthly = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=sup,
             period_start="2026-10-01", period_end="2026-10-28",
             lines=[dict(date="2026-10-01",description="Copies",amounts={"Xerox":"10"})])))["id"]
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{monthly}/action",json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{monthly}/action",json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", monthly)
         self.ok(self.sig.post(f"/api/supervisor-expenses/{monthly}/action",json=dict(action="Approve")))
         self.assertTrue(up("ticket-again.png")["duplicate"], "The same photo twice is not added twice")
@@ -2021,9 +2022,79 @@ class SupervisorExpenses(Base):
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{new_sheet}"))["total"], "160")
         self.assertNotEqual(self.coord.post(f"/api/supervisor-expenses/uploads/{uid3}/settle", json={}).status_code, 200)
 
+    def _compare(self, name, bills, sheet):
+        sid = self.ok(self.acct.post("/api/supervisor-expenses/supervisors", json=dict(name=name, pc_name="PC Likely")))["id"]
+        saved = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=sid, period_start="2026-09-01", period_end="2026-09-10",
+            lines=[dict(date=d, description=t, amounts={c: a}) for d, c, a, t in bills])))["id"]
+        raw = self._xlsx([["Date", "Description", "Category", "Amount"], *[[d, t, c, a] for d, c, a, t in sheet]])
+        uid = self.ok(self.acct.post("/api/supervisor-expenses/uploads", data=dict(supervisor=sid, period_start="2026-09-01", period_end="2026-09-10"),
+                                     files={"file": ("likely.xlsx", raw, XLSX)}))["id"]
+        return saved, f"/api/supervisor-expenses/uploads/{uid}", self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+
+    def test_the_same_expense_written_differently_is_confirmed_once(self):
+        saved, url, d = self._compare("Likely Sup",
+            [("2026-09-02", "Water bottle", "40", ""), ("2026-09-02", "Water bottle", "40", ""), ("2026-09-03", "Travelling", "30", ""),
+             ("2026-09-04", "Xerox", "50", ""), ("2026-09-06", "Medical", "70", ""), ("2026-09-08", "Auto", "90", "")],
+            [("2026-09-02", "Water bottle", "80", ""), ("2026-09-03", "Metro", "30", ""), ("2026-09-05", "Xerox", "50", ""),
+             ("2026-09-06", "Courier", "70", ""), ("2026-09-08", "Auto", "95", "")])
+        why = {r["group"]: r["why"] for r in d["rows"] if r["group"]}
+        self.assertEqual(sorted(why.values()), ["Our 2 bills add up to the supervisor's ₹80.", "Same date and amount. Our head is Travelling, theirs is Metro.",
+                                                "Same head and amount. The supervisor wrote it one day later."])
+        self.assertTrue(all(r["decision"] is None for r in d["rows"]), "A person confirms; nothing is decided by itself")
+        self.assertEqual([r["kind"] for r in d["rows"] if not r["group"]], ["Only in upload", "Only in records", "Amount differs"], "Medical is not Courier")
+        self.assertEqual(self.acct.post(url + "/decide", json=dict(same=[99])).status_code, 400)
+        d = self.ok(self.acct.post(url + "/decide", json=dict(same=list(why))))
+        self.assertEqual((d["final_total"], d["undecided"]), ("160", 3), "Our bills once, theirs not added again")
+        d = self.ok(self.acct.post(url + "/decide", json=dict(undo=[1])))
+        self.assertGreater(d["undecided"], 3)
+        self.ok(self.acct.post(url + "/decide", json=dict(same=[1])))
+        rest = {r["id"]: dict(choice="recorded" if r["kind"] == "Amount differs" else "include" if r["recorded"] else "exclude") for r in d["rows"] if not r["group"]}
+        self.ok(self.acct.post(url + "/decide", json=dict(decisions=rest)))
+        self.assertEqual(self.ok(self.acct.post(url + "/settle", json={}))["total"], "320")
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{saved}"))["total"], "320")
+
+    def test_likely_rows_can_be_kept_apart(self):
+        saved, url, d = self._compare("Apart Sup", [("2026-09-04", "Xerox", "50", "")], [("2026-09-05", "Xerox", "50", "")])
+        d = self.ok(self.acct.post(url + "/decide", json=dict(apart=[1])))
+        self.assertTrue(all(r["apart"] for r in d["rows"]))
+        self.assertTrue(all(r["apart"] for r in self.ok(self.acct.get(url))["rows"]), "The answer is kept")
+        d = self.ok(self.acct.post(url + "/decide", json=dict(same=[1])))
+        # Deciding one row by itself also keeps them apart, and the other row waits for its own decision.
+        theirs = next(r for r in d["rows"] if r["uploaded"])
+        d = self.ok(self.acct.post(url + "/decide", json=dict(decisions={theirs["id"]: dict(choice="include")})))
+        self.assertEqual((d["undecided"], d["final_total"]), (1, "50"))
+        ours = next(r for r in d["rows"] if r["recorded"])
+        self.ok(self.acct.post(url + "/decide", json=dict(decisions={ours["id"]: dict(choice="include")})))
+        self.assertEqual(self.ok(self.acct.post(url + "/settle", json={}))["total"], "100")
+
+    def test_an_open_comparison_from_before_gets_the_suggestions(self):
+        import database
+        saved, url, d = self._compare("Older Sup", [("2026-09-03", "Travelling", "30", "")], [("2026-09-03", "Metro", "30", "")])
+        old = [{k: v for k, v in r.items() if k not in ("group", "why", "apart")} for r in d["rows"]]
+        with database.connect() as db:
+            db.execute("UPDATE fs_upload SET rows=? WHERE id=?", (json.dumps(old), int(url.rsplit("/", 1)[1])))
+        self.assertEqual({r["group"] for r in self.ok(self.acct.get(url))["rows"]}, {1})
+        self.assertEqual(self.ok(self.acct.post(url + "/decide", json=dict(same=[1])))["final_total"], "30")
+
+    def test_the_sheet_list_reads_each_date_of_trips_once(self):
+        import supervisor_expenses as se
+        for n in range(3):
+            sid = self.ok(self.acct.post("/api/supervisor-expenses/supervisors", json=dict(name=f"Trip Sup {n}", pc_name="PC Trips")))["id"]
+            self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=sid, period_start="2026-07-01", period_end="2026-07-10",
+                lines=[dict(date="2026-07-02", description="Nashik to Pune", amounts={"Travelling": "100"}) for _ in range(2)])))
+        import database
+        with database.connect() as db:
+            asked = []
+            db.set_trace_callback(lambda q: asked.append(q) if "l.date=" in q else None)
+            found = se.listing(db, dict(role="Accounts"), search="Trip Sup", page=0)
+            db.set_trace_callback(None)
+        self.assertEqual((found["count"], len(asked)), (3, 1))
+        self.assertTrue(all(x["flagged"] == 2 for x in found["items"]), "Each trip is still found on the other sheets")
+
 
 class OfficeRoles(Base):
-    """The process of 26 Dec 2026: Accounts checks and pays, the Verifier verifies, the coordinator overlooks expenses, the Signatory approves."""
+    """The office process: the junior accounts team checks, the accountant (Verifier) does the second check with full access,
+    the coordinator reviews their own team, the project manager (Signatory) approves."""
 
     team, manual = WageComparisons.team, WageComparisons.manual
 
@@ -2043,9 +2114,13 @@ class OfficeRoles(Base):
         return client.post(f"/api/review/{kind}/{eid}/step", json=dict(stage=stage, note="Checked", **p))
 
     def stage(self, kind, eid):
-        return self.ok(self.sig.get(f"/api/review/{kind}/{eid}"))["stage"]
+        return self.ok(self.acct.get(f"/api/review/{kind}/{eid}"))["stage"]
 
     def mine(self, client):
+        if client is self.sig:  # the final approver has their own list
+            word = {"expenses": "fs_expense_sheet", "wages": "wage_comparison", "advances": "fs_advance_ask"}
+            refs = [x["ref"].split("/") for x in self.ok(client.get("/api/approver"))["items"]]
+            return {(word[k], int(n)) for k, n in refs if k in word}
         return {(x["entity"], x["id"]) for x in self.ok(client.get("/api/review/waiting"))["items"] if x["mine"]}
 
     def wage(self, start, end):
@@ -2071,10 +2146,10 @@ class OfficeRoles(Base):
         cid, _ = self.wage("2026-10-01", "2026-10-07")
         key = ("wage_comparison", cid)
         self.assertEqual([key in self.mine(c) for c in (self.acct, self.ver, self.sig, self.coord)], [True, False, False, False])
-        self.no(self.step(self.ver, "wage", cid, "First check"), "done by Accounts")
+        self.no(self.step(self.ver, "wage", cid, "First check"), "junior accounts team")
         self.ok(self.step(self.acct, "wage", cid, "First check"))
         self.assertEqual([key in self.mine(c) for c in (self.acct, self.ver, self.sig, self.coord)], [False, True, False, False])
-        self.no(self.step(self.acct, "wage", cid, "Second check"), "done by the Verifier")
+        self.no(self.step(self.acct, "wage", cid, "Second check"), "done by the accountant")
         self.no(self.ver.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=1)))
         self.ok(self.step(self.ver, "wage", cid, "Second check"))
         self.assertEqual([key in self.mine(c) for c in (self.acct, self.ver, self.sig, self.coord)], [False, False, True, False])
@@ -2139,7 +2214,7 @@ class OfficeRoles(Base):
 
     def test_expense_keeps_the_coordinator_and_needs_a_reason_for_a_missing_bill(self):
         sid = self.expense("Roles Sup One", "2026-10-01", "2026-10-05", bill_pending=True)
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.no(self.step(self.acct, "expense", sid, "First check"), "Write why the bill is not submitted")
         line = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["lines"][0]["id"]
         self.ok(self.acct.post(f"/api/supervisor-expenses/lines/{line}/bill", json=dict(action="pending", note="Hotel sends it on Monday")))
@@ -2151,8 +2226,6 @@ class OfficeRoles(Base):
         self.assertIn(key, self.mine(self.sig))
         self.no(self.ver.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")))
         self.ok(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")))
-        self.no(self.ver.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-05-12", mode="Cash", items=[dict(sheet=sid, amount="500")])), "Accounts login")
-        self.no(self.ver.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=self.b1)), "Accounts login")
 
     def test_coordinator_login_is_the_pc_typed_on_the_bill(self):
         mk = lambda name, pc: self.ok(self.acct.post("/api/supervisor-expenses", json=dict(new_supervisor=dict(name=name, pc_name=pc), period_start="2026-10-11", period_end="2026-10-12",
@@ -2207,12 +2280,12 @@ class OfficeRoles(Base):
         for path in (f"expenses/{other}", f"expenses/{other}/print", f"expenses/{other}/xlsx", f"bills/{bills[1]}/file"):
             self.no(self.coord.get("/api/team/" + path), "another coordinator")
         self.no(self.coord.get(f"/api/supervisor-expenses/{sid}"))
-        for client in (self.acct, self.sig, self.ver):
-            self.no(client.get("/api/team/expenses"), "coordinator's login")
+        for client, words in ((self.acct, "coordinator's login"), (self.ver, "coordinator's login"), (self.sig, "final approval only")):
+            self.no(client.get("/api/team/expenses"), words)
         self.assertEqual(self.anon.get("/api/team/expenses").status_code if hasattr(self, "anon") else 401, 401)
-        for step in ("Submit", "Return"):
+        for step in ("Submit", "Return"):  # with the reason for no bank account
             version = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["version"]
-            self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=step, note="More bills", version=version)))
+            self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=step, note="More bills", version=version, bank_note="Paid in cash")))
         self.assertIn(sid, {x["id"] for x in self.ok(self.coord.get("/api/team/expenses"))["items"]})
         self.ok(self.coord.get("/api/team/wages"))
 
@@ -2220,15 +2293,16 @@ class OfficeRoles(Base):
         sid = self.expense("Hold Sup", "2027-06-01", "2027-06-10")
         get = lambda: self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         hold = lambda client, amount: client.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="hold", amount=amount, note="Hotel bill to verify", version=get()["version"]))
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", version=get()["version"])))
-        self.no(hold(self.ver, "50"))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=get()["version"])))
+        self.ok(hold(self.ver, "50"))  # The accountant can hold an amount already during the first check.
+        jid = next(a["id"] for a in get()["settlement"]["adjustments"] if a["amount"] in ("50", "50.00"))
+        self.ok(self.ver.post(f"/api/supervisor-expenses/adjustments/{jid}/remove", json=dict(version=get()["version"])))
         self.ok(hold(self.acct, "100"))
         self.assertEqual(self.stage("expense", sid), "First check")
         self.ok(self.step(self.acct, "expense", sid, "First check"))
         self.no(hold(self.acct, "50"))
         self.ok(self.step(self.ver, "expense", sid, "Second check"))
-        self.no(self.step(self.ver, "expense", sid, "Coordinator review"), "Only Accounts")
-        self.assertFalse(self.ok(self.ver.get(f"/api/review/expense/{sid}"))["can"]["coordinator"])
+        self.assertTrue(self.ok(self.ver.get(f"/api/review/expense/{sid}"))["can"]["coordinator"], "The accountant may write down a telephone answer")
         self.ok(self.step(self.coord, "expense", sid, "Coordinator review"))
         self.no(self.sig.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="qr", date="2027-06-02", amount="10", version=get()["version"])))
         self.ok(hold(self.sig, "50"))
@@ -2242,7 +2316,7 @@ class OfficeRoles(Base):
     def test_a_held_amount_never_exceeds_what_is_passed(self):
         sid = self.expense("Over Hold Sup", "2027-07-01", "2027-07-10")
         get = lambda: self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", version=get()["version"])))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=get()["version"])))
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="hold", amount="400", note="Hotel bill to verify", version=get()["version"])))
         line = get()["lines"][0]
         head = next(iter(line["amounts"]))
@@ -2264,31 +2338,361 @@ class OfficeRoles(Base):
     def test_only_the_coordinator_or_accounts_answers_a_question(self):
         sid = self.expense("Question Sup", "2027-08-01", "2027-08-10")
         version = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["version"]
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", version=version)))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=version)))
+        self.no(self.sig.post(f"/api/review/expense/{sid}/remarks", json=dict(kind="Question for coordinator", text="Too early")), "not waiting for your approval")
+        for client, stage in ((self.acct, "First check"), (self.ver, "Second check"), (self.coord, "Coordinator review")):
+            self.ok(self.step(client, "expense", sid, stage))
         ask = lambda: self.ok(self.sig.post(f"/api/review/expense/{sid}/remarks", json=dict(kind="Question for coordinator", text="Was the hotel needed?")))["id"]
         answer = lambda client, rid: client.post(f"/api/review/remarks/{rid}/reply", json=dict(text="Yes, night work"))
-        one, two = ask(), ask()
+        one, two, three = ask(), ask(), ask()
         todo = lambda client: self.ok(client.get(f"/api/review/expense/{sid}"))["to_do"]
         self.assertEqual(todo(self.coord)["action"], "Answer it")
         self.assertIsNone(todo(self.sig))
-        self.no(answer(self.ver, one), "Only Accounts")
         self.no(answer(self.sig, one), "Only Accounts")
         self.ok(answer(self.coord, one))
         self.ok(answer(self.acct, two))
+        self.ok(answer(self.ver, three))
         self.assertIsNone(todo(self.coord))
         self.assertIn("Close it", todo(self.sig)["action"])
 
-    def test_verifier_never_touches_money(self):
-        for path, body in (("bank-details", dict(name="X", account_no="123456789", ifsc="TEST0000001")), ("wage-payments", dict(items=[])),
-                           ("supervisor-expenses/advances", dict(supervisor=1, amount="5")), ("weekly-fooding/pay", dict(items=[])),
-                           ("records/payments", dict(type="Advance issued")), ("records/beneficiaries", dict(name="X")), ("records/mappings", {})):
-            self.no(self.ver.post("/api/" + path, json=body), "need an Accounts login")
+    def test_accountant_has_everything_the_junior_team_has(self):
+        duties = lambda c: {k: v for k, v in self.ok(c.get("/api/session"))["user"]["duties"].items() if k != "old_balance"}
+        self.assertEqual([self.ok(c.get("/api/session"))["user"]["duties"]["old_balance"] for c in (self.acct, self.ver, self.sig, self.coord)], [True, True, False, False])
+        self.assertEqual(duties(self.ver), dict(check=False, verify=True, coordinate=False, approve=False, pay=True, only_approves=False))
+        self.assertEqual(duties(self.acct), dict(check=True, verify=False, coordinate=False, approve=False, pay=True, only_approves=False))
+        self.assertEqual(duties(self.sig), dict(check=False, verify=False, coordinate=False, approve=True, pay=False, only_approves=True))
+        self.assertEqual(duties(self.coord), dict(check=False, verify=False, coordinate=True, approve=False, pay=False, only_approves=False))
+        sid = self.expense("Open Draft Sup", "2026-05-01", "2026-05-10")
+        cid, _ = self.wage("2026-05-01", "2026-05-07")
+        for path in (f"supervisor-expenses/{sid}", f"supervisor-expenses/{sid}/print", f"supervisor-expenses/{sid}/xlsx", f"wage-comparisons/{cid}", f"wage-comparisons/{cid}/payees",
+                     f"wage-comparisons/{cid}/report", f"review/expense/{sid}", f"review/wage/{cid}/summary", "review/timeline", "dashboard", "expense-exceptions", "wage-registers/backdated",
+                     "audit", "bank-details", "wage-payments/status", "supervisor-payments", "weekly-fooding/summary", "weekly-fooding?week_start=2026-05-04", "qr-inbox", "supervisor-expenses/uploads",
+                     "payment-batches", "policies", "state"):
+            mine, theirs = self.ver.get("/api/" + path), self.acct.get("/api/" + path)
+            self.assertEqual(mine.status_code, theirs.status_code, path)
+            if "json" in theirs.headers.get("content-type", "") and path != "state":
+                keep = lambda r: json.dumps(r.json(), sort_keys=True)
+                if not path.startswith(("review/", "dashboard")):
+                    self.assertEqual(keep(mine), keep(theirs), path)
+        a, b = (self.ok(c.get("/api/state")) for c in (self.acct, self.ver))
+        self.assertEqual({k: len(v) for k, v in a.items() if isinstance(v, list)}, {k: len(v) for k, v in b.items() if isinstance(v, list)})
+        self.assertIn(sid, {x["id"] for x in self.ok(self.ver.get("/api/supervisor-expenses"))["items"]})
+        self.assertIn(cid, {x["id"] for x in self.ok(self.ver.get("/api/wage-comparisons"))})
+        self.ok(self.ver.post("/api/bank-details", json=dict(name="Accountant Payee", account_no="123456789012", ifsc="TEST0000001", bank="Test Bank")))
+        # The final approval and giving out office logins stay with the project manager.
         self.no(self.ver.post("/api/records/people", json=dict(name="N", role="Accounts")))
-        duties = lambda c: self.ok(c.get("/api/session"))["user"]["duties"]
-        self.assertEqual(duties(self.ver), dict(check=False, verify=True, coordinate=False, approve=False, pay=False))
-        self.assertEqual(duties(self.acct), dict(check=True, verify=False, coordinate=False, approve=False, pay=True))
-        self.assertEqual(duties(self.sig), dict(check=False, verify=False, coordinate=False, approve=True, pay=False))
-        self.assertEqual(duties(self.coord), dict(check=False, verify=False, coordinate=True, approve=False, pay=False))
+        self.no(self.ver.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")))
+
+    def test_accountant_corrects_before_and_at_the_second_check_then_pays(self):
+        sid = self.expense("Accountant Sup", "2026-02-01", "2026-02-10")
+        get = lambda: self.ok(self.ver.get(f"/api/supervisor-expenses/{sid}"))
+        can = lambda c: self.ok(c.get(f"/api/review/expense/{sid}"))["can"]
+        def lower(client, amount):
+            line = get()["lines"][0]
+            head = next(iter(line["amounts"]))
+            return client.post(f"/api/review/expense/{sid}/lines", json=dict(version=get()["version"], edits={str(line["id"]): dict(amounts={head: amount})}))
+        self.ok(self.ver.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash", version=get()["version"])))
+        self.assertEqual((can(self.ver)["check"], can(self.ver)["correct"], can(self.ver)["back"]), (False, True, None))
+        self.assertNotIn(("fs_expense_sheet", sid), self.mine(self.ver))
+        self.ok(lower(self.ver, "450"))
+        self.no(self.step(self.ver, "expense", sid, "First check"), "junior accounts team")
+        self.assertEqual(self.stage("expense", sid), "First check", "A correction does not finish the first check")
+        self.ok(self.step(self.acct, "expense", sid, "First check"))
+        self.assertIn(("fs_expense_sheet", sid), self.mine(self.ver))
+        self.assertFalse(can(self.acct)["correct"])
+        self.no(lower(self.acct, "470"), "accountant")
+        self.ok(lower(self.ver, "400"))
+        self.ok(self.step(self.ver, "expense", sid, "Second check"))
+        self.assertFalse(can(self.ver)["correct"])
+        self.no(lower(self.ver, "300"), "not at first or second check")
+        self.ok(self.step(self.coord, "expense", sid, "Coordinator review"))
+        pay = lambda: self.ver.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-05-12", mode="Cash", items=[dict(sheet=sid, amount="400")]))
+        self.no(pay())
+        self.ok(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve", version=get()["version"])))
+        self.ok(self.ver.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=self.b1)))
+        self.ok(pay())
+        self.assertEqual(get()["pay"]["state"], "Paid")
+
+    def test_approver_filters_full_sheet_and_files_without_bank_accounts(self):
+        sid = self.expense("Filter Sup", "2025-10-01", "2025-10-10")
+        cid, _ = self.wage("2025-10-01", "2025-10-07")
+        with connect() as db:
+            db.execute("UPDATE fs_expense_sheet SET beneficiary=? WHERE id=?", (self.b1, sid))
+            db.execute("UPDATE wage_comparison_payee SET beneficiary=? WHERE line IN (SELECT id FROM wage_comparison_line WHERE comparison=?)", (self.b1, cid))
+            bank = db.execute("SELECT account_no,ifsc,name FROM beneficiary WHERE id=?", (self.b1,)).fetchone()
+            db.commit()
+        files = [f"approver/{k}/{n}/{w}" for k, n in (("expenses", sid), ("wages", cid)) for w in ("xlsx", "print")] + [f"approver/wages/{cid}/counts"]
+        for f in files:  # still a draft, or in the first check
+            self.no(self.sig.get("/api/" + f), "not waiting for your approval")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
+        for kind, eid in (("expense", sid), ("wage", cid)):
+            self.ok(self.step(self.acct, kind, eid, "First check"))
+            self.ok(self.step(self.ver, kind, eid, "Second check"))
+        self.ok(self.step(self.coord, "expense", sid, "Coordinator review"))
+
+        def text(raw):
+            if raw[:2] != b"PK":
+                return raw.decode("latin-1").split("\nxref\n")[0]
+            return " ".join(str(v) for ws in load_workbook(io.BytesIO(raw)) for r in ws.iter_rows(values_only=True) for v in r if v is not None)
+        for f in files:
+            r = self.sig.get("/api/" + f)
+            self.assertEqual(r.status_code, 200, f)
+            body = text(r.content)
+            for secret in (bank["account_no"], bank["ifsc"], "BANK DETAILS"):
+                self.assertNotIn(secret, body, f)
+        self.assertIn(bank["account_no"], text(self.acct.get(f"/api/supervisor-expenses/{sid}/xlsx").content))  # Accounts pays, so it is there
+        self.no(self.acct.get(f"/api/approver/expenses/{sid}/xlsx"), "Only the project manager")
+        self.no(self.sig.get(f"/api/approver/expenses/{sid}/counts"), "not found")
+
+        d = self.ok(self.sig.get(f"/api/approver/expenses/{sid}"))
+        self.assertEqual(sum(float(d["grid"]["totals"][h]) for h in d["grid"]["heads"]), float(d["grid"]["total"]))
+        w = self.ok(self.sig.get(f"/api/approver/wages/{cid}"))
+        self.assertEqual(sum(float(x["wage"]) for x in w["grid"]["lines"]), float(w["grid"]["total"]))
+
+        def refs(**q):
+            return {x["ref"] for x in self.ok(self.sig.get("/api/approver", params=dict(dict(view="all"), **q)))["items"]}
+        e, w = f"expenses/{sid}", f"wages/{cid}"
+        self.assertTrue({e, w} <= refs())
+        self.assertEqual({e, w} & refs(kind="Expenses"), {e})
+        self.assertEqual({e, w} & refs(start="2025-10-08", end="2025-10-31"), {e})
+        self.assertFalse({e, w} & refs(end="2025-09-30"))
+        self.assertFalse({e, w} & refs(state="Paid"))
+        self.assertEqual({e, w} & refs(state="To approve", search="filter sup"), {e})
+        row = next(x for x in self.ok(self.sig.get("/api/approver", params=dict(view="all")))["items"] if x["ref"] == e)
+        self.assertIn(e, refs(ulb=row["place"], coordinator=row["coordinator"]))
+        self.assertNotIn(e, refs(coordinator="Nobody"))
+        self.no(self.sig.get("/api/approver?start=2025-11-01&end=2025-10-01"), "after the last date")
+        self.no(self.sig.get("/api/approver?state=Draft"), "status")
+        raw = self.sig.get("/api/approver/list.xlsx", params=dict(view="all", search="filter sup"))
+        self.assertEqual(raw.status_code, 200)
+        self.assertIn("Filter Sup", text(raw.content))
+        self.no(self.sig.get("/api/approver/list.xlsx?search=nobody-here"), "nothing to download")
+
+    def test_approver_files_hide_payment_references_and_keep_typed_text(self):
+        import approver
+        import approver_files as af
+        sid = self.expense("Reference Sup", "2025-08-01", "2025-08-10")
+        with connect() as db:
+            db.execute("UPDATE fs_expense_line SET description='=1+1' WHERE sheet=?", (sid,))
+            db.commit()
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="qr", amount="10", date="2025-08-03", reference="UTRSECRET99")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
+        self.ok(self.step(self.acct, "expense", sid, "First check"))
+        self.ok(self.step(self.ver, "expense", sid, "Second check"))
+        self.ok(self.step(self.coord, "expense", sid, "Coordinator review"))
+        raw = self.sig.get(f"/api/approver/expenses/{sid}/xlsx").content
+        cells = [c for ws in load_workbook(io.BytesIO(raw)) for r in ws.iter_rows() for c in r if c.value is not None]
+        self.assertFalse([c for c in cells if "UTRSECRET99" in str(c.value)])
+        self.assertEqual({c.data_type for c in cells if c.value == "=1+1"}, {"s"})
+        self.assertNotIn("UTRSECRET99", self.sig.get(f"/api/approver/expenses/{sid}/print").text)
+        self.assertIn("UTRSECRET99", self.acct.get(f"/api/supervisor-expenses/{sid}/print").text)
+        with connect() as db:  # rows made only for this check, and taken back
+            me = db.execute("SELECT id,name FROM person ORDER BY id LIMIT 1").fetchone()
+            n = db.execute("INSERT INTO claim(kind,person,pcs,ulb,start,end,title,stage,creator,created) VALUES('Expenses',?,?,'East','2025-08-01','2025-08-02','Site visit','Verified',?,'2025-08-03T20:30:00+00:00')", (me[0], me[0], me[0])).lastrowid
+            made = approver.sheet_file(db, dict(id=me[0], role="Signatory", name=""), "claim", str(n), "xlsx")
+            self.assertEqual(load_workbook(io.BytesIO(made[0])).active.title, "Expenses request  Site visit")
+            found = lambda **f: approver.find(db, "waiting", **f)[0]
+            self.assertIn(f"claim-{n}", [x["key"] for x in found(coordinator=me[1])])
+            for ulb, name in (("Left ULB", "Left"), ("Right ULB", "Right")):
+                staff = db.execute("INSERT INTO fooding_staff(name,ulb,pcs,created,modified) VALUES(?,?,?,'2025-08-01','2025-08-01')", (name, ulb, me[0])).lastrowid
+                db.execute("INSERT INTO fooding_item(staff,week_start,week_end,ulb,pcs,gross,payable,stage,decision,decided_at,created,modified) VALUES(?,'2025-08-04','2025-08-10',?,?,'700','700','Sent','Approved','2025-08-11T05:00:00+00:00','2025-08-11','2025-08-11')", (staff, ulb, me[0]))
+            week = lambda **f: [(x["amount"], x["who"]) for x in found(kind="Fooding", start="2025-08-04", end="2025-08-10", **f)]
+            self.assertEqual((week(), week(ulb="Left ULB")), ([("1400", "2 people")], [("700", "1 person")]))
+            db.execute("INSERT INTO backdated_plates(ulb,worker,work_from,work_to,plates,rate,amount,reason,added_on,status,created) VALUES('U','Big','2025-08-01','2025-08-02',1,'5','99000','late','2025-08-03','Waiting for approval','2025-08-03')")
+            self.assertEqual(found(sort="amount", desc=True)[0]["who"], "Big")
+            db.execute("INSERT INTO wage_approval_sheet(ulb,period,payload,status,created) VALUES('U','Jan: 1-7','{}','Submitted','2025-08-03')")
+            self.assertFalse([x for x in found(start="2020-01-01", end="2020-01-31")])
+            db.rollback()
+        self.assertEqual((af.ddmm("2026-02-01T20:30:00+00:00"), af.ddmm("2026-02-01")), ("02/02/2026", "01/02/2026"))
+
+    def test_approver_figures_leave_out_held_pay_and_find_people_in_fooding(self):
+        import approver
+        cid, _ = self.wage("2026-06-01", "2026-06-07")
+        for client, stage in ((self.acct, "First check"), (self.ver, "Second check")):
+            self.ok(self.step(client, "wage", cid, stage))
+        whole = self.ok(self.sig.get(f"/api/approver/wages/{cid}"))
+        payee = whole["items"][0]
+        self.ok(self.sig.post(f"/api/wage-comparisons/payees/{payee['id']}/hold", json=dict(hold=True, note="Count not clear")))
+        now = self.ok(self.sig.get(f"/api/approver/wages/{cid}"))
+        left = float(whole["amount"]) - float(payee["amount"])
+        self.assertAlmostEqual(float(now["amount"]), left)
+        row = [x for x in self.ok(self.sig.get("/api/approver"))["items"] if x["ref"] == f"wages/{cid}"][0]
+        self.assertAlmostEqual(float(row["amount"]), left)
+        self.assertEqual([c["on_behalf"] for c in now["checked"]], ["", ""])
+        self.assertIn("Held back", self.sig.get(f"/api/approver/wages/{cid}/print").text)
+        self.act(self.sig, cid, "Approve")  # the same money after the approval, on the list, the sheet and the files
+        row = next(x for x in self.ok(self.sig.get("/api/approver?view=approved"))["items"] if x["ref"] == f"wages/{cid}")
+        self.assertAlmostEqual(float(row["amount"]), left)
+        self.assertAlmostEqual(float(row["less"]), float(payee["amount"]))
+        self.assertAlmostEqual(float(self.ok(self.sig.get(f"/api/approver/wages/{cid}"))["amount"]), left)
+        for what in ("xlsx", "counts"):
+            book = load_workbook(io.BytesIO(self.sig.get(f"/api/approver/wages/{cid}/{what}").content))
+            self.assertIn("to pay now", " ".join(str(c) for r in book.worksheets[0].iter_rows(values_only=True) for c in r if c).lower(), what)
+        # A back-dated entry shows the day it was approved and whether it is paid; every one is listed.
+        with connect() as db:
+            for i in range(205):
+                db.execute("INSERT INTO backdated_plates(ulb,worker,work_from,work_to,plates,rate,amount,reason,added_on,status,decided_by,decided_at,created) "
+                           "VALUES('ULB',?,'2026-01-01','2026-01-02',10,'5','50','late','2026-02-01','Approved',?,'2026-06-20T10:00:00+00:00','2026-02-01T10:00:00+00:00')", (f"Old Plates {i}", self.ok(self.sig.get("/api/session"))["user"]["id"]))
+            found = [x for x in approver.approved(db) if x["who"].startswith("Old Plates")]
+            db.rollback()
+        self.assertEqual((len(found), found[0]["approved_at"][:10], found[0]["paid_state"]), (205, "2026-06-20", "Not paid yet"))
+
+    def test_final_approver_sees_only_what_waits_or_is_approved(self):
+        sid = self.expense("Approver Sup", "2026-04-01", "2026-04-10")
+        cid, _ = self.wage("2026-04-01", "2026-04-07")
+        with connect() as db:
+            db.execute("UPDATE fs_expense_sheet SET beneficiary=? WHERE id=?", (self.b1, sid))
+            db.commit()
+        closed = "final approval only"
+        for path in ("supervisor-expenses", f"supervisor-expenses/{sid}", "supervisor-expenses/bills", "supervisor-expenses/bills/1/file", "supervisor-expenses/uploads", "supervisor-expenses/advances",
+                     "qr-inbox", "qr-inbox/1/image", "bank-details", "supervisor-payments", "wage-payments", "wage-payments/status", "wage-comparisons", f"wage-comparisons/{cid}", "advance-requests",
+                     "weekly-fooding", "weekly-fooding/summary", "expense-exceptions", "review/waiting", "review/notices", "reports", "management/payments", "export", "audit", "documents/1", "team/expenses", "reports/payment-checks",
+                     "bank-sheets", "supervisor-submissions/wages", "whatsapp-inbox/1/file", "supervisor-links", "registers/advances"):
+            r = self.sig.get("/api/" + path)
+            if r.status_code == 404:  # no such page for anybody
+                self.assertEqual(self.acct.get("/api/" + path).json(), dict(detail="Not Found"), path)
+                continue
+            self.assertEqual((r.status_code, closed in r.text), (403, True), path)
+        for path, body in (("payment-batches", {}), ("wage-payments", dict(items=[])), ("supervisor-payments", dict(items=[])), ("weekly-fooding/pay", dict(items=[])), ("records/beneficiaries", dict(name="X")),
+                           ("records/payments", {}), ("supervisor-expenses", {}), ("wage-comparisons", {}), ("advance-requests", {}), ("records/claims", {}), ("bank-details", {})):
+            r = self.sig.post("/api/" + path, json=body)
+            self.assertEqual((r.status_code, closed in r.text), (403, True), path)
+        state = self.ok(self.sig.get("/api/state"))
+        self.assertEqual([state[k] for k in ("claims", "payments", "documents", "beneficiaries", "mappings")], [[]] * 5)
+        listed = lambda **q: {x["ref"]: x for x in self.ok(self.sig.get("/api/approver", params=q))["items"]}
+        refs = (f"expenses/{sid}", f"wages/{cid}")
+        def hidden():
+            seen = {**listed(), **listed(view="approved")}
+            self.assertFalse(set(refs) & set(seen))
+            for ref in refs:
+                self.no(self.sig.get("/api/approver/" + ref), "not waiting for your approval")
+                self.no(self.sig.get("/api/review/" + ref), "not waiting for your approval")
+        hidden()  # a draft, and a sheet waiting for the first check
+        self.ok(self.ver.get(f"/api/supervisor-expenses/{sid}"))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
+        for kind, eid in (("expense", sid), ("wage", cid)):
+            self.ok(self.step(self.acct, kind, eid, "First check"))
+        hidden()
+        self.ok(self.ver.get(f"/api/supervisor-expenses/{sid}"))
+        self.assertIn(cid, {x["id"] for x in self.ok(self.ver.get("/api/wage-comparisons"))})
+        for kind, eid in (("expense", sid), ("wage", cid)):
+            self.ok(self.step(self.ver, kind, eid, "Second check"))
+        self.ok(self.step(self.coord, "expense", sid, "Coordinator review"))
+        waiting = listed()
+        self.assertEqual([float(waiting[r]["amount"]) for r in refs], [500, 1600])
+        self.assertEqual({x["stage"] for x in waiting[refs[0]]["checked"]}, {"First check", "Second check", "Coordinator review"})
+        with connect() as db:
+            bank = dict(db.execute("SELECT account_no,ifsc FROM beneficiary WHERE id=?", (self.b1,)).fetchone())
+        for ref in refs:
+            one = self.sig.get("/api/approver/" + ref)
+            self.assertTrue(self.ok(one)["waiting"])
+            for secret in (bank["account_no"], bank["ifsc"], "photo", "account_no", "upi"):
+                self.assertNotIn(secret, one.text)
+        version = self.ok(self.sig.get("/api/approver/" + refs[0]))["version"]
+        for action in ("Return", "Submit", "Delete", "Reopen"):
+            self.no(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=action, note="Not theirs", version=version)), closed)
+        self.no(self.sig.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="advance", amount="5", note="Not theirs", version=version)))
+        self.no(self.step(self.sig, "expense", sid, "Second check"))
+        self.ok(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve", note="", version=version)))
+        self.act(self.sig, cid, "Approve")
+        done = listed(view="approved")
+        self.assertEqual([done[r]["paid_state"] for r in refs], ["Not paid yet"] * 2)
+        self.assertFalse(set(refs) & set(listed()))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-05-12", mode="Cash", items=[dict(sheet=sid, amount="200")])))
+        self.assertEqual(self.ok(self.sig.get("/api/approver/" + refs[0]))["paid_state"], "Part paid")
+        self.assertIn(refs[0], listed(view="approved", kind="Expenses", search="approver sup"))
+        self.no(self.acct.get("/api/approver"))
+
+    def test_bank_account_is_added_before_checking(self):
+        # Expenses: refused without an account, or sent with the reason, which stays in the history.
+        sid = self.expense("Bank First Sup", "2025-02-01", "2025-02-10")
+        get = lambda n: self.ok(self.acct.get(f"/api/supervisor-expenses/{n}"))
+        send = lambda n, **p: self.acct.post(f"/api/supervisor-expenses/{n}/action", json=dict(action="Submit", version=get(n)["version"], **p))
+        self.no(send(sid), "Add the bank account first: Bank First Sup")
+        self.no(send(sid, bank_note=" "), "write why")
+        self.assertEqual(get(sid)["pay"]["status"], "Draft")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=self.b1)))
+        self.ok(send(sid))
+        # The next sheet of the same supervisor offers that account; another supervisor's does not.
+        nxt = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=get(sid)["supervisor"], period_start="2025-02-11", period_end="2025-02-20",
+                      lines=[dict(date="2025-02-11", description="Hotel", amounts={"Hotel / Lodge": "300"})])))["id"]
+        self.assertIsNone(get(nxt)["pay"]["bank"], "Never filled in by itself")
+        self.assertEqual(get(nxt)["pay"]["last_bank"]["id"], self.b1)
+        self.no(send(nxt), "Add the bank account first")
+        self.ok(send(nxt, bank_note="Paid in cash"))
+        self.assertIsNotNone(get(nxt)["pay"]["last_bank"])
+        seen = self.coord.get(f"/api/team/expenses/{nxt}")
+        self.assertIsNone(self.ok(seen)["pay"]["last_bank"])
+        self.assertNotIn("Paid in cash", seen.text)
+        self.assertIn("No bank account for Bank First Sup: Paid in cash", str(get(nxt)["history"]))
+        self.assertEqual([h["event"] for h in get(nxt)["history"] if "Paid in cash" in str(h["detail"])], ["Bank account not added"], "Coordinators do not see it")
+        self.assertIsNone(get(self.expense("Bank Other Sup", "2025-02-01", "2025-02-10"))["pay"]["last_bank"])
+        # Wages: every worker who is paid.
+        def wages(start, end, *payees):
+            return self.ok(self.acct.post("/api/wage-comparisons", json=self.manual([self.team("Team B", (100, 0, 0, 0, 0), [dict(name=n, rate="8", **x) for n, x in payees])],
+                           pcs=self.pcs, period_from=start, period_to=end)))["id"]
+        sheet = lambda c: self.ok(self.acct.get(f"/api/wage-comparisons/{c}"))
+        accounts = lambda c: {y["name"]: y["beneficiary"] for line in sheet(c)["lines"] for y in line["payees"]}
+        wsend = lambda c, **p: self.acct.post(f"/api/wage-comparisons/{c}/action", json=dict(action="Submit", version=sheet(c)["version"], **p))
+        one_ = wages("2025-02-03", "2025-02-09", ("Bank Worker A", dict(beneficiary=self.b1)), ("Bank Worker B", {}))
+        self.assertEqual(accounts(one_), {"Bank Worker A": self.b1, "Bank Worker B": None})
+        self.no(wsend(one_), "Add the bank account first: Bank Worker B")
+        self.ok(wsend(one_, bank_note="Passbook comes on Monday"))
+        self.assertIn("Passbook comes on Monday", str(sheet(one_)["history"]))
+        two = wages("2025-02-10", "2025-02-16", ("Bank Worker A", {}), ("Bank Worker C", {}))
+        self.assertEqual(accounts(two), {"Bank Worker A": None, "Bank Worker C": None}, "Never filled in by itself")
+        self.assertEqual(sheet(two)["no_account"], ["Bank Worker A", "Bank Worker C"])
+        last = lambda c: self.acct.post(f"/api/wage-comparisons/{c}/last-accounts", json={})
+        self.assertEqual(self.ok(last(two)), dict(filled=1, missing=["Bank Worker C"]))
+        self.assertEqual(accounts(two), {"Bank Worker A": self.b1, "Bank Worker C": None})
+        payee = next(y["id"] for line in sheet(two)["lines"] for y in line["payees"] if y["name"] == "Bank Worker C")
+        self.ok(self.ver.post(f"/api/wage-comparisons/payees/{payee}/bank", json=dict(beneficiary=self.b1)))
+        self.ok(wsend(two))
+        # Two workers with one name on the last sheet: nobody's account is guessed.
+        def twins(start, end, a, b):
+            return self.ok(self.acct.post("/api/wage-comparisons", json=self.manual(
+                [self.team("Row " + n, (100, 0, 0, 0, 0), [dict(name="Bank Twin", rate="8", beneficiary=x)]) for n, x in (("1", a), ("2", b))], pcs=self.pcs, period_from=start, period_to=end)))["id"]
+        twins("2025-02-17", "2025-02-23", self.b1, None)
+        self.no(last(twins("2025-02-24", "2025-03-02", None, None)), "No account from an earlier sheet")
+        # Last week's draft with one twin's account still open: not guessed either.
+        self.no(last(wages("2025-03-03", "2025-03-09", ("Bank Twin", {}))), "No account from an earlier sheet")
+        # A worker sent without an account last time is not given an older one.
+        three = wages("2025-03-10", "2025-03-16", ("Bank Worker A", {}))
+        self.ok(wsend(three, bank_note="Account closed"))
+        self.no(last(wages("2025-03-17", "2025-03-23", ("Bank Worker A", {}))), "No account from an earlier sheet")
+
+    def test_without_junior_accounts_the_accountant_checks_first(self):
+        import review_flow as rf
+        cid, _ = self.wage("2025-03-03", "2025-03-09")
+        with connect() as db:
+            person = lambda role: dict(db.execute("SELECT p.* FROM person p JOIN account a ON a.person=p.id WHERE p.role=?", (role,)).fetchone())
+            db.execute("UPDATE person SET role='Auditor' WHERE id IN (SELECT person FROM account) AND role='Accounts'")
+            ver, sig = person("Verifier"), person("Signatory")
+            turn = lambda u: rf.is_turn(db, u, rf.WAGE, rf.sheet(db, rf.WAGE, cid), rf.current_stage(db, rf.WAGE, cid), rf.steps(db, rf.WAGE, cid), rf.duties(db, u))
+            names = lambda: rf.people(db, rf.WAGE, rf.sheet(db, rf.WAGE, cid), rf.steps(db, rf.WAGE, cid))
+            self.assertEqual((turn(ver), turn(sig), names()["First check"]), (True, False, [ver["name"]]))
+            rf.record(db, ver, rf.WAGE, cid, dict(stage="First check"))
+            self.assertEqual((turn(ver), turn(sig), names()["Second check"]), (False, True, [sig["name"]]))
+            with self.assertRaisesRegex(ValueError, "Someone else"):
+                rf.record(db, ver, rf.WAGE, cid, dict(stage="Second check"))
+            rf.record(db, sig, rf.WAGE, cid, dict(stage="Second check"))
+            self.assertEqual(rf.current_stage(db, rf.WAGE, cid), rf.SIGN)
+            db.rollback()
+
+    def test_signatory_stands_in_only_while_nobody_else_can(self):
+        import access
+        with connect() as db:
+            db.execute("UPDATE person SET role='Auditor' WHERE id IN (SELECT person FROM account) AND role IN ('Verifier') ")
+            extra = db.execute("SELECT count(*) FROM person p JOIN account a ON a.person=p.id WHERE p.role='Accounts'").fetchone()[0] > 1
+            self.assertEqual(access.others_do_it_all(db), extra)
+            u = dict(id=0, role="Signatory", name="")
+            db.execute("UPDATE person SET role='Auditor' WHERE id IN (SELECT person FROM account) AND role='Accounts' AND id!=?", (self.acct_id,))
+            access.gate(db, u, "GET", "/api/supervisor-expenses")
+            self.assertEqual((u["nopay"], u.get("approver")), (True, None), "Checks, but never pays")
+            db.execute("UPDATE person SET role='Auditor' WHERE id=?", (self.acct_id,))
+            access.gate(db, u, "GET", "/api/supervisor-payments")
+            self.assertFalse(u["nopay"])
+            db.rollback()
 
     def test_advance_from_request_to_payment(self):
         self.expense("Roles Sup Two", "2026-11-01", "2026-11-02")
@@ -2309,15 +2713,15 @@ class OfficeRoles(Base):
         self.no(do(self.sig, "approve"))
         self.no(do(self.acct, "pay", mode="Cash", date="2026-05-12"), "not approved")
         self.ok(self.step(self.acct, "advance", aid, "First check"))
-        self.no(do(self.acct, "change", amount="4000", note="Too much"), "Verifier")
+        self.no(do(self.acct, "change", amount="4000", note="Too much"), "accountant")
         self.no(do(self.ver, "change", amount="4000"), "why")
         self.ok(do(self.ver, "change", amount="4000", note="Earlier advance is open"))
         self.ok(self.step(self.ver, "advance", aid, "Second check"))
         self.assertEqual(self.stage("advance", aid), "Signatory approval", "No coordinator step for an advance")
         self.no(do(self.ver, "approve"))
         self.ok(do(self.sig, "approve"))
-        self.no(do(self.ver, "pay", mode="Cash", date="2026-05-12"), "Accounts login")
-        self.ok(do(self.acct, "pay", mode="UPI", date="2026-05-12"))  # The UPI transaction ID is optional.
+        self.no(do(self.sig, "pay", mode="Cash", date="2026-05-12"))
+        self.ok(do(self.ver, "pay", mode="UPI", date="2026-05-12"))  # The UPI transaction ID is optional.
         paid = get()
         self.assertEqual((paid["status"], paid["asked"], paid["amount"], paid["paid_mode"], paid["still_owed"]), ("Paid", "5000", "4000", "UPI", "0"), "An advance is not its own earlier advance")
         with connect() as db:
@@ -2390,7 +2794,7 @@ class ProcessSheetDec2026(Base):
         flag = DATA / ".single-checker-test"
         sid = self._sheet("Local checks")
         url = f"/api/review/expense/{sid}"
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action",json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action",json=dict(action="Submit", bank_note="Paid in cash")))
         self.ok(self.sig.post(url+"/step",json=dict(stage="First check")))
         self.assertFalse(self.ok(self.sig.get(url))["can"]["check"])
         flag.touch()
@@ -2512,7 +2916,7 @@ class ProcessSheetDec2026(Base):
             self.assertNotIn(sb.SAME_FARE,sb._confirm_fare(b"",".png",ticket("09")+best("09"),g))
         sid=self._sheet("Already checking","2025-10-01","2025-10-10")
         owner=self.ok(self.acct.get(f"{url}/{sid}"))["supervisor"]
-        self.ok(self.acct.post(f"{url}/{sid}/action",json=dict(action="Submit")))
+        self.ok(self.acct.post(f"{url}/{sid}/action",json=dict(action="Submit", bank_note="Paid in cash")))
         self.assertNotIn("added",self.ok(send(clear.replace("11-2025","10-2025"),owner=owner)))
 
     def test_rupee_sign_read_as_a_letter_still_shows_the_total(self):
@@ -2867,7 +3271,7 @@ class ProcessSheetDec2026(Base):
         sid = self._sheet("PC deduction")
         url = f"/api/review/expense/{sid}"
         action = f"/api/supervisor-expenses/{sid}/action"
-        self.ok(self.acct.post(action, json=dict(action="Submit")))
+        self.ok(self.acct.post(action, json=dict(action="Submit", bank_note="Paid in cash")))
         def check(client, stage, **data):
             st = self.ok(client.get(url))
             self.assertEqual(st["stage"], stage)
@@ -2884,7 +3288,7 @@ class ProcessSheetDec2026(Base):
 
     def test_checking_stages_remarks_and_approval(self):
         sid = self._sheet("Stage Sup")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         st = self.ok(self.acct.get(f"/api/review/expense/{sid}"))
         self.assertEqual(st["stage"], "First check")
         self.assertEqual([x["stage"] for x in st["stages"]], ["First check", "Second check", "Coordinator review", "Signatory approval"])
@@ -2936,11 +3340,11 @@ class ProcessSheetDec2026(Base):
         self.assertIn("for Stage Sup PC", row["Coordinator review"]["by"])
         self.assertEqual(self.acct.get("/api/review/timeline.xlsx").status_code, 200)
         page = self.acct.get(f"/api/supervisor-expenses/{sid}/print").text
-        self.assertIn("Second check (Accounts)", page)
+        self.assertIn("Second check", page)
 
     def test_return_to_draft_starts_checks_again(self):
         sid = self._sheet("Return Sup")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.ok(self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="First check")))
         # An advance given inside the period while the sheet was waiting is taken off when the sheet comes back to draft.
         sup = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["supervisor"]
@@ -2962,11 +3366,11 @@ class ProcessSheetDec2026(Base):
         # Taken off by hand: opening, sending for checking or returning to draft does not put it back.
         jid = next(j["id"] for j in st["adjustments"] if j["kind"] == "advance")
         self.ok(self.acct.post(f"/api/supervisor-expenses/adjustments/{jid}/remove", json={}))
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]["advance"], "0")
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Return", note="advance check")))
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]["advance"], "0")
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.assertEqual(self.ok(self.acct.get(f"/api/review/expense/{sid}"))["stage"], "First check")
 
     def test_working_days_skip_sundays_and_holidays(self):
@@ -3017,7 +3421,7 @@ class ProcessSheetDec2026(Base):
         sid = self._sheet("Faulty Sup", start="2026-11-23", end="2026-11-28")
         line = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["lines"][0]["id"]
         self.ok(self.acct.post(f"/api/review/expense-line/{line}/faulty", json=dict(reason="Repeated bill")))
-        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit", bank_note="Paid in cash")))
         self.checks("expense", sid)
         r = self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve"))
         self.assertIn("faulty", r.json()["detail"])

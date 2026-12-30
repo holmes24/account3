@@ -10,37 +10,37 @@ const RULE_STATUS:any={'Pending confirmation':['Awaiting approval','amber'],Conf
 const RuleStatus=({s}:any)=>{const [t,c]=RULE_STATUS[s]||[s,'grey'];return <span className={'pill '+c}>{t}</span>};
 export function RateMaster({user}:any){
  const [data,err,load]=useLoad<any>('policies');const [open,O]=useState<any>(null),[adding,A]=useState(false);
- const sign=user?.role==='Signatory';
+ const sign=user?.role==='Signatory',reads=!!user?.duties?.only_approves;
  if(err)return <ErrorText e={err}/>;if(!data)return <p className="muted">Loading…</p>;
  const loadSamples=<Busy label="Load the sample rules" run={async()=>{await api('policies',{load_reference:true});load()}}/>;
- return <div className="wb-grid"><Section title="Expense rules" sub="Click a rule to see or change it." how={<>Expenses above a limit are marked for you to check. Nothing is cut by itself. A new limit is used from its start date, once a Signatory approves it. Earlier dates keep the old limit.</>}
-  actions={<>{data.policies.length>0&&<Busy cls="soft" label="Add missing sample rules" run={async()=>{await api('policies',{load_reference:true});load()}}/>}<button className="primary" onClick={()=>A(true)}>Add a rule</button></>}>
+ return <div className="wb-grid"><Section title="Expense rules" sub="Click a rule to see or change it." how={<>Expenses above a limit are marked for you to check. Nothing is cut by itself. A new limit is used from its start date, once the project manager approves it. Earlier dates keep the old limit.</>}
+  actions={!reads&&<>{data.policies.length>0&&<Busy cls="soft" label="Add missing sample rules" run={async()=>{await api('policies',{load_reference:true});load()}}/>}<button className="primary" onClick={()=>A(true)}>Add a rule</button></>}>
   {data.policies.length?<DataTable rows={data.policies} onRow={r=>O(r)} cols={[{key:'label',label:'Rule'},{key:'params',label:'Values',render:describePolicy},{key:'effective_from',label:'Starts',date:true},{key:'effective_to',label:'Ends',date:true},{key:'status',label:'Status',render:r=><><RuleStatus s={r.status}/>{r.requires_authorization?<small className="block warn">Needs special approval each time</small>:null}</>},{key:'confirmed_name',label:'Approved by'}]}/>
    :<div className="empty"><strong>No expense rules yet</strong><p>Load the sample rules from your documents (auto chart from 1 Jan 2026, petrol ₹2.12 per km, room accessories list and others). You can change any value afterwards.</p>{loadSamples}</div>}
  </Section>
- {open&&<RuleDialog p={open} sign={sign} close={()=>O(null)} done={()=>{O(null);load()}}/>}
+ {open&&<RuleDialog p={open} sign={sign} reads={reads} close={()=>O(null)} done={()=>{O(null);load()}}/>}
  {adding&&<NewRule codes={data.codes} close={()=>A(false)} done={()=>{A(false);load()}}/>}
  </div>
 }
-function RuleDialog({p,sign,close,done}:any){
+function RuleDialog({p,sign,reads,close,done}:any){
  const [edit,E]=useState(false),[vals,V]=useState<any>(p.params),[start,S]=useState(p.status==='Confirmed'?'':(p.effective_from||'')),[note,N]=useState('');
  const pending=p.status==='Pending confirmation';
  return <Modal title={p.label} sub={`${(RULE_STATUS[p.status]||[p.status])[0]}${p.effective_from?' · starts '+ddmmyyyy(p.effective_from):''}${p.effective_to?' · ends '+ddmmyyyy(p.effective_to):''}`} onClose={close} wide><div className="pad">
   <PolicyEditor code={p.code} value={edit?vals:p.params} onChange={V} edit={edit}/>
   <p className="muted small mt">Source: {p.source_note}</p>
   {edit?<div className="pe-actions"><h3>{pending?'Save the corrected values':'Save as a new version'}</h3>
-   {!pending&&<p className="muted small">The values in use are not overwritten. The new values start on the date you choose, after a Signatory approves them; claims before that date keep the old values.</p>}
+   {!pending&&<p className="muted small">The values in use are not overwritten. The new values start on the date you choose, after the project manager approves them; claims before that date keep the old values.</p>}
    <div className="fields four"><L label={pending?'Starts on':'New values start on'}><input type="date" value={start} onChange={e=>S(e.target.value)}/></L><L label={pending?'Note (optional)':'Where do the new values come from?'} wide><input value={note} onChange={e=>N(e.target.value)} placeholder="e.g. Memo from HR dated 01/12/2026"/></L></div>
    <div className="row gap"><Busy label={pending?'Save changes':'Save new version for approval'} run={async()=>{await api(`policies/${p.id}/edit`,{params:vals,effective_from:start||undefined,note});done()}}/><button className="soft" onClick={()=>{E(false);V(p.params)}}>Cancel</button></div></div>
-  :<>{['Pending confirmation','Confirmed'].includes(p.status)&&<div className="row gap mt"><button className="soft" onClick={()=>E(true)}>Change values</button></div>}
+  :<>{!reads&&['Pending confirmation','Confirmed'].includes(p.status)&&<div className="row gap mt"><button className="soft" onClick={()=>E(true)}>Change values</button></div>}
    {sign&&pending&&<Decide p={p} done={done}/>}
    {sign&&p.status==='Confirmed'&&<Decide p={p} retire done={done}/>}
-   {!sign&&pending&&<Note>A Signatory approves this rule before it is used for payments.</Note>}</>}
+   {!sign&&pending&&<Note>The project manager approves this rule before it is used for payments.</Note>}</>}
  </div></Modal>
 }
 function NewRule({codes,close,done}:any){
  const [code,C]=useState('petrol_per_km'),[vals,V]=useState<any>(BLANK.petrol_per_km),[start,S]=useState(''),[src,R]=useState('');
- return <Modal title="Add a rule" sub="The new rule waits for a Signatory's approval before it is used for payments." onClose={close} wide><div className="pad">
+ return <Modal title="Add a rule" sub="The new rule waits for the project manager's approval before it is used for payments." onClose={close} wide><div className="pad">
   <div className="fields four"><L label="Rule"><select value={code} onChange={e=>{C(e.target.value);V(BLANK[e.target.value])}}>{Object.entries(codes).map(([k,v]:any)=><option key={k} value={k}>{v}</option>)}</select></L>
    <L label="Starts on"><input type="date" value={start} onChange={e=>S(e.target.value)}/></L>
    <L label="Where does this come from?" wide><input value={src} onChange={e=>R(e.target.value)} placeholder="e.g. Work SOP section 4, or memo dated 01/12/2026"/></L></div>
@@ -48,7 +48,7 @@ function NewRule({codes,close,done}:any){
   <div className="row gap mt"><Busy label="Save rule for approval" run={async()=>{await api('policies',{code,params:vals,effective_from:start,source_note:src});done()}}/><button className="soft" onClick={close}>Cancel</button></div>
  </div></Modal>
 }
-function Decide({p,retire=false,done}:any){const [d,D]=useState(retire?'':(p.effective_from||'')),[n,N]=useState('');return <div className="pe-actions"><h3>{retire?'Stop using this rule':'Signatory approval'}</h3><div className="fields four"><L label={retire?'Last day it applies':'Use from'}><input type="date" value={d} onChange={e=>D(e.target.value)}/></L><L label={retire?'Reason':'Approval note (memo no. or who approved)'} wide><input value={n} onChange={e=>N(e.target.value)}/></L></div>
+function Decide({p,retire=false,done}:any){const [d,D]=useState(retire?'':(p.effective_from||'')),[n,N]=useState('');return <div className="pe-actions"><h3>{retire?'Stop using this rule':'Project manager approval'}</h3><div className="fields four"><L label={retire?'Last day it applies':'Use from'}><input type="date" value={d} onChange={e=>D(e.target.value)}/></L><L label={retire?'Reason':'Approval note (memo no. or who approved)'} wide><input value={n} onChange={e=>N(e.target.value)}/></L></div>
  <div className="row gap">{retire?<Busy cls="soft" label="Stop using from this date" run={async()=>{await api('policies/'+p.id,{decision:'Retire',effective_to:d,note:n});done()}}/>:<><Busy label="Approve and start using" run={async()=>{await api('policies/'+p.id,{decision:'Confirm',effective_from:d,note:n});done()}}/><Busy cls="soft" label="Reject" run={async()=>{await api('policies/'+p.id,{decision:'Reject',note:n});done()}}/></>}</div></div>}
 
 // ---------------- Audit log ----------------
@@ -147,7 +147,7 @@ export function DashboardMetrics({go,range,next,version,dates}:any){
  if(err||!d)return <>{next(null)}<details className="panel fold wb-section financeOverview" open={!!err||open} onToggle={e=>Open(e.currentTarget.open)}><summary><h2>Financial overview</h2> <small>by date and ULB</small></summary>{header}
   {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading figures…</p>}</details></>;
  const target:any={documents:'Document inbox',unverified_expenses:'Expenses',pending_wage:'Wages',pending_pcs:'Approvals',pending_sign:'Approvals',approved_payable:'Payments',paid:'Payments',advances:'Advances',overdue:'Advances',unallocated:'Reconciliation',sync_failures:'Integrations'};
- const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
+ const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the project manager',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
  const exTarget=(l:string)=>String(l||'').startsWith('wage_comparison')?'Wages':String(l||'').startsWith('payment')?'Advances':'Approvals';
  const balances=d.metrics.filter(m=>m.kind==='money');
  const params=new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
@@ -169,9 +169,9 @@ export function DashboardMetrics({go,range,next,version,dates}:any){
 export function PolicyCheck({c,close,updated}:any){
  const [data,err,load]=useLoad<any>(`claims/${c.id}/policy-check`,[c.id]);const [doc,D]=useState('');
  return <Modal title="Expense verification" sub={`FL-${String(c.id).padStart(5,'0')} · ${c.title}`} onClose={close} wide><div className="pad">
-  <ErrorText e={err}/>{data&&<><div className="summary4"><div><small>Claimed</small><b>{inr(data.summary.claimed)}</b></div><div><small>Policy shortfall (would be proposed)</small><b>{inr(data.summary.policy_deductions)}</b></div><div><small>Proposed (awaiting Signatory)</small><b>{inr(data.summary.proposed_pending)}</b></div><div><small>Approved deductions</small><b>{inr(data.summary.approved_deductions)}</b></div><div><small>Advance adjusted</small><b>{inr(data.summary.advances)}</b></div><div><small>Company payments</small><b>{inr(data.summary.company_payments)}</b></div><div><small>Hold</small><b>{inr(data.summary.hold)}</b></div><div><small>Remaining balance</small><b>{inr(data.summary.balance)}</b></div></div>
+  <ErrorText e={err}/>{data&&<><div className="summary4"><div><small>Claimed</small><b>{inr(data.summary.claimed)}</b></div><div><small>Policy shortfall (would be proposed)</small><b>{inr(data.summary.policy_deductions)}</b></div><div><small>Proposed (awaiting project manager)</small><b>{inr(data.summary.proposed_pending)}</b></div><div><small>Approved deductions</small><b>{inr(data.summary.approved_deductions)}</b></div><div><small>Advance adjusted</small><b>{inr(data.summary.advances)}</b></div><div><small>Company payments</small><b>{inr(data.summary.company_payments)}</b></div><div><small>Hold</small><b>{inr(data.summary.hold)}</b></div><div><small>Remaining balance</small><b>{inr(data.summary.balance)}</b></div></div>
   <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Category</th><th>Rule</th><th className="num">Claimed</th><th className="num">Eligible</th><th className="num">Proposed deduction</th><th>Explanation and issues</th></tr></thead><tbody>{data.lines.map(l=><tr key={l.line}><td>{ddmmyyyy(l.date)}</td><td>{l.category}<small className="block">{l.description}</small></td><td>{l.rule_label}{l.manual_review&&<small className="block warn">Manual review</small>}</td><td className="num">{inr(l.claimed)}</td><td className="num">{inr(l.eligible)}</td><td className={'num '+(Number(l.proposed_deduction)>0?'diff':'')}>{inr(l.proposed_deduction)}{l.existing_deductions.map(d=><small key={d.id} className="block">{d.status} {inr(d.amount)}</small>)}</td><td>{l.explanation.map((e,i)=><small key={i} className="block">{e}</small>)}{l.issues.map((e,i)=><small key={'i'+i} className="block warn">{e}</small>)}</td></tr>)}</tbody></table></div>
-  <Note>Eligible amounts use only Signatory-confirmed, dated policies. Proposing deductions does not reduce the balance; a Signatory approves or declines each one in the claim.</Note>
+  <Note>Eligible amounts use only confirmed, dated policies. Proposing deductions does not reduce the balance; the project manager approves or declines each one in the claim.</Note>
   {['Submitted','Verified','On hold'].includes(data.stage)&&<div className="row gap"><select value={doc} onChange={e=>D(e.target.value)} aria-label="Verification evidence"><option value="">Verification evidence (e.g. Tracko-field report)…</option>{c.evidence.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
    <Busy label="Propose policy deductions" disabled={!doc} run={async()=>{await api(`claims/${c.id}/policy-deductions`,{version:data.version,source:Number(doc)});await load();updated&&updated()}}/></div>}</>}
  </div></Modal>

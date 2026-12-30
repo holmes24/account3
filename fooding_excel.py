@@ -121,7 +121,7 @@ def bank_xlsx(db, u, start, paid_from=""):
     finance(u)
     w = week(db, u, start)
     items = [get(db, x["id"]) for x in w["items"] if x["status"] == "Approved for payment"]
-    require(items, "Nobody on this week's list is waiting for payment. The Signatory approves the list first.")
+    require(items, "Nobody on this week's list is waiting for payment. The project manager approves the list first.")
     book = Workbook()
     s = book.active
     s.title = "Bank payment"

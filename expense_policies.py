@@ -1,11 +1,11 @@
 """Dated expense policies and line verification.
 
 Policies loaded from the supplied business documents start as "Pending confirmation".
-Only a Signatory can confirm one, and confirmation needs an effective date. A pending
+Only the project manager can confirm one, and confirmation needs an effective date. A pending
 policy is shown for reference but never used in a calculation.
 
 Verification produces an eligible amount and a *proposed* deduction. Proposed deductions
-reduce nothing until a Signatory approves them through the existing claim workflow.
+reduce nothing until the project manager approves them through the existing claim workflow.
 """
 import json
 import re
@@ -190,6 +190,7 @@ def decide(db, u, pid, p):
         db.execute("UPDATE policy SET status='Rejected',confirmed_by=?,confirmed=?,confirm_note=? WHERE id=?", (u["id"], now(), note, pid))
     elif decision == "Confirm":
         require(pol["status"] == "Pending confirmation", "This policy is not awaiting confirmation.")
+        require(p.get("effective_from") or pol["effective_from"], "Enter the date this limit starts.")
         start = day(p.get("effective_from") or pol["effective_from"])
         require(note, "Record the approval reference for this policy.")
         clash = db.execute("SELECT id FROM policy WHERE code=? AND status='Confirmed' AND effective_from>=?", (pol["code"], start)).fetchone()
@@ -205,7 +206,7 @@ def decide(db, u, pid, p):
 
 def active(db, code, when, provisional=False):
     """The confirmed policy in force on a date. With provisional=True, fall back to the newest policy still awaiting
-    confirmation, so screens that only flag (never deduct) can warn before a Signatory confirms the rules."""
+    confirmation, so screens that only flag (never deduct) can warn before the project manager confirms the rules."""
     r = db.execute("SELECT * FROM policy WHERE code=? AND status IN ('Confirmed','Retired') AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from DESC,id DESC LIMIT 1",
                    (code, when, when)).fetchone()
     if not r and provisional:
@@ -249,7 +250,7 @@ def evaluate(db, line, provisional=False):
     if not pol:
         pending = db.execute("SELECT 1 FROM policy WHERE code=? AND status='Pending confirmation'", (code,)).fetchone()
         out["manual_review"] = True
-        out["issues"].append(f"No confirmed {CODES[code].lower()} policy on {when}." + (" A policy is awaiting Signatory confirmation." if pending else ""))
+        out["issues"].append(f"No confirmed {CODES[code].lower()} policy on {when}." + (" A policy is waiting for the project manager to confirm it." if pending else ""))
         return out
     out["policy"] = pol["id"]
     params = pol["params"]
@@ -430,7 +431,7 @@ def claim_check(db, u, cid):
 
 
 def propose_deductions(db, u, cid, p):
-    """Record policy shortfalls as *proposed* deductions. A Signatory decides them."""
+    """Record policy shortfalls as *proposed* deductions. The project manager decides them."""
     finance(u)
     check = claim_check(db, u, cid)
     require(str(check["version"]) == str(p.get("version")), "This claim changed. Reopen it before continuing.")

@@ -1,16 +1,17 @@
 from decimal import Decimal
+from access import only
 from database import *
 from worksheets import hydrate_header, hydrate_lines, save_header, save_line
 
 def finance(u):
-    require(u["role"] in FINANCE,"An Accounts or Signatory login is required.")
+    require(u["role"] in FINANCE,"An accounts or project manager login is required.")
 
 def payer(u):
-    """Money going out, and the bank accounts it goes to: never the Verifier, who finalises the figures."""
-    require(u["role"] in PAYERS,"Payments and bank details need an Accounts login.")
+    """Money going out, and the bank accounts it goes to."""
+    require(u["role"] in PAYERS and not u.get("nopay"),"Payments and bank details are done by Accounts or the accountant.")
 
 def sign(u):
-    require(u["role"]=="Signatory","An authorized signatory must perform this action.")
+    require(u["role"]=="Signatory","Only the project manager can do this.")
 
 def visible(u, rec):
     return u["role"] in FINANCE or rec.get("person")==u["id"] or rec.get("pcs")==u["id"]
@@ -189,6 +190,7 @@ def detail(db,u,cid):
 def claim_action(db,u,cid,p):
     c=detail(db,u,cid); action=p.get("action"); note=clean(p.get("note"))
     require(str(c["version"])==str(p.get("version")),"This record changed. Reopen it before continuing.")
+    only(u,action,{"Approve","Reject","Approve deduction","Decline deduction"})
     open_stage=c["stage"] in {"Submitted","Verified","On hold"}
     if action=="Evidence":
         require(open_stage,"This record is closed."); did=p["source"]; allow_doc(db,u,did)
@@ -267,7 +269,7 @@ def claim_action(db,u,cid,p):
             stage={"Verify":"Verified","Approve":"Approved","Hold":"On hold","Reject":"Rejected","Resume":"Submitted"}[action]
             db.execute("UPDATE claim SET stage=? WHERE id=?",(stage,cid))
     else: raise ValueError("Unknown action.")
-    if action in {"Review line","Payee","Propose deduction","Evidence","Approve deduction","Decline deduction","Correct amount"} and c["stage"]=="Verified":
+    if action in {"Review line","Payee","Propose deduction","Evidence","Approve deduction","Decline deduction","Correct amount"} and c["stage"]=="Verified" and not u.get("approver"):  # the final approver decides each cut, then approves
         db.execute("UPDATE claim SET stage='Submitted' WHERE id=?",(cid,))
     db.execute("UPDATE claim SET version=version+1 WHERE id=?",(cid,))
     audit(db,u["id"],action,"claim",cid,note)
@@ -326,7 +328,6 @@ def allocate(db,u,p):
     if p.get("confirm_recovery") is True:require(excess,"A recovery requires an evidenced excess above the remaining balance.")
     if excess:
         require(p.get("confirm_recovery") is True and c["kind"] in {"Expenses","Wages","Fooding"},"Allocation exceeds the claim balance.")
-        sign(u)
         require(clean(p.get("note")) and p.get("source"),"Provide the reason and evidence for a confirmed overpayment.")
         allow_doc(db,u,p["source"])
         db.execute("INSERT OR IGNORE INTO evidence VALUES(?,?)",(c["id"],p["source"]))

@@ -76,7 +76,7 @@ def secret():
 
 
 def configure(db, user, value):
-    require(user["role"] == "Signatory", "A Signatory must configure the webhook.")
+    require(user["role"] == "Signatory", "The project manager must configure the webhook.")
     require(not (os.getenv("INTERAKT_WEBHOOK_SECRET") or os.getenv("FIELD_INTERAKT_SECRET")),
             "The webhook secret is managed by the server environment.")
     require(isinstance(value, str) and 8 <= len(value.strip()) <= 512 and "\n" not in value,
@@ -97,7 +97,7 @@ def pass_address(db):
 
 def set_pass(db, user, value):
     """One number shared with another app, such as attendance: messages from numbers not linked here go on to that app."""
-    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    require(user["role"] == "Signatory", "The project manager must set this up.")
     url = str(value or "").strip()
     if not url:
         db.execute("DELETE FROM fs_interakt_pass")
@@ -133,7 +133,7 @@ def reply_key():
 
 
 def set_reply_key(db, user, value):
-    require(user["role"] == "Signatory", "A Signatory must set up replies.")
+    require(user["role"] == "Signatory", "The project manager must set up replies.")
     require(not os.getenv("INTERAKT_API_KEY"), "The reply key is managed by the server environment.")
     value = str(value or "").strip()
     if not value:
@@ -532,6 +532,12 @@ def by_hand(db, u, sid, key, caption, when, raw, media):
 def inbox(db, u):
     """What came on WhatsApp, for Accounts: messages, numbers not linked yet, and every supervisor's number."""
     expenses.writer(u)
+    if u.get("approver"):  # the connection only: no message, photo, supervisor or number
+        import field_attendance
+        import field_whatsapp
+        return dict(attendance=field_attendance.state(db), meta=field_whatsapp.state(db, u), jobs=[], people=[], unknown=[],
+                    passing=next(iter(rows(db, "SELECT url,passed,last,failed,problem FROM fs_interakt_pass")), None), connected=bool(secret()),
+                    replies=bool(reply_key()), last=None, address=fl.address(db), can_set=True, today=fl.today().isoformat())
     jobs = rows(db, """SELECT j.id,j.supervisor,s.name who,s.code,s.ulb,j.received,j.state,j.result,j.kind,j.source,j.name,j.digest!='' has_file,j.reply,j.replied,
         CASE WHEN j.kind='bill' THEN coalesce(b.status,'') WHEN j.kind='qr' THEN CASE WHEN q.id IS NULL THEN '' WHEN q.paid IS NOT NULL THEN 'Paid'
         WHEN q.dismissed IS NOT NULL THEN 'Dismissed' ELSE 'To check' END ELSE '' END now_state

@@ -486,7 +486,7 @@ def report(items, start, end, paid_from="", bank=True, note="", remark="", fe=Fa
     else:
         ws, answers = regular(book, items, start, end, paid_from, bank, note)
     name = ("FE-Weekly Wages " if fe else "Wages Sheet ") + _short_period(start, end)
-    return save(book, answers), name + (" - not approved" if note else "") + ".xlsx"
+    return save(book, answers), name + (" - not approved" if "NOT APPROVED" in note else "") + ".xlsx"
 
 
 def save(book, answers):

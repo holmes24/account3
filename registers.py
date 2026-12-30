@@ -14,7 +14,7 @@ READERS = FINANCE | {"Auditor"}
 
 
 def reader(u):
-    require(u["role"] in READERS, "An Accounts, Signatory or Auditor login is required.")
+    require(u["role"] in READERS, "An accounts, project manager or Auditor login is required.")
 
 
 def _today():
@@ -299,7 +299,7 @@ def dashboard(db, u, start="", end="", ulb=""):
             dict(key="unverified_expenses", label="Unverified expenses", value=len(unverified), amount=pending_amount(unverified), kind="count"),
             dict(key="pending_wage", label="Wage sheets not yet approved", value=sum(1 for c in comparisons if c["status"] in {"Draft", "Submitted", "Coordinator confirmed"}), kind="count"),
             dict(key="pending_pcs", label="Waiting for PC confirmation", value=pending_pcs, kind="count"),
-            dict(key="pending_sign", label="Waiting for Signatory approval", value=pending_sign, kind="count"),
+            dict(key="pending_sign", label="Waiting for final approval", value=pending_sign, kind="count"),
             dict(key="approved_payable", label="Approved, not yet paid", value=approved_payable, kind="money"),
             dict(key="paid", label="Paid (recorded payments)", value=paid_total, kind="money"),
             dict(key="advances", label="Outstanding advances", value=advances["totals"]["outstanding"], kind="money"),

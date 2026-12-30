@@ -3,7 +3,7 @@
 Steps
 1. Draft: Accounts enters bills, compares the supervisor's own sheet, corrects lines.
 2. Sent for approval: Accounts sends the sheet. It is locked: no bill, correction, merge or delete.
-3. Approved: a Signatory approves. The payable amount at that moment is fixed as the approved amount,
+3. Approved: the project manager approves. The payable amount at that moment is fixed as the approved amount,
    so a later rule change never changes what is owed. Return to draft (with a reason) unlocks it again
    as long as nothing has been paid.
 4. Paid: Accounts records each payment with how it was paid (bank transfer, UPI, cash or cheque), its
@@ -24,6 +24,7 @@ import re
 import secrets
 from decimal import Decimal
 
+from access import only
 from accounts import allow_doc, finance, payer, sign
 from database import DATA, audit, clean, day, fmt, insert, now, one, require, rows
 
@@ -146,6 +147,13 @@ def summary(db, s):
     used_before = [r["beneficiary"] for r in rows(db, "SELECT DISTINCT beneficiary FROM fs_expense_sheet WHERE supervisor=? AND beneficiary IS NOT NULL AND id!=? "
                                                      "UNION SELECT DISTINCT w.beneficiary FROM fs_payment w JOIN fs_expense_sheet e ON e.id=w.sheet "
                                                      "WHERE e.supervisor=? AND w.beneficiary IS NOT NULL", (s["supervisor"], s["id"], s["supervisor"]))]
+    master = db.execute("SELECT name FROM fs_supervisor WHERE id=?", (s["supervisor"],)).fetchone()
+    if master and clean(master["name"], 200).casefold() != clean(s["name"], 200).casefold():
+        used_before = []  # the sheet was corrected to another name: the first supervisor's accounts are not this person's
+    last_bank = None
+    if not s.get("beneficiary") and (s.get("status") or "Draft") in ("Draft", "Submitted"):
+        import bank_details
+        last_bank = bank_details.usual_for_supervisor(db, s)
     blockers = []
     if (s.get("status") or "Draft") == "Draft":
         blockers = _blockers(db, s)
@@ -158,7 +166,7 @@ def summary(db, s):
                 paid=fmt(paid), balance=fmt(max(approved - paid, Decimal(0))) if approved is not None else None,
                 submitted_by=who(s.get("submitted_by")), submitted_at=s.get("submitted_at"), approved_by=who(s.get("approved_by")),
                 approved_at=s.get("approved_at"), approve_note=s.get("approve_note") or "", status_note=s.get("status_note") or "",
-                bank=bank, payments=pays, used_before=used_before, blockers=blockers, compared=compared,
+                bank=bank, payments=pays, used_before=used_before, last_bank=last_bank, blockers=blockers, compared=compared,
                 open_upload=(db.execute("SELECT max(id) FROM fs_upload WHERE status='Open' AND (sheet=? OR (supervisor=? AND period_start=? AND period_end=?))",
                                         (s["id"], s["supervisor"], s["period_start"], s["period_end"])).fetchone()[0]))
 
@@ -220,6 +228,7 @@ def action(db, u, sheet_id, p):
         require(int(p["version"]) == s["version"], "This sheet changed since you opened it. Reload and try again.")
     act = clean(p.get("action"), 20)
     note = clean(p.get("note"), 500)
+    only(u, act, {"Approve", "Reject"})
     st = s.get("status") or "Draft"
     stamp = now()
     payable = _d(s["checks"]["payable_total"])
@@ -233,6 +242,10 @@ def action(db, u, sheet_id, p):
             payable = _d(s["checks"]["payable_total"])
         blockers = _blockers(db, s)
         require(not blockers, " ".join(blockers))
+        import bank_details
+        usable = s.get("beneficiary") and db.execute(f"SELECT 1 FROM beneficiary b WHERE b.id=? AND {bank_details.GOOD}", (s["beneficiary"],)).fetchone()
+        missing = [s["name"]] if payable > 0 and not usable else []
+        unbanked = bank_details.need_accounts(missing, p)  # its own history line: coordinators do not see bank matters
         db.execute("UPDATE fs_expense_sheet SET status='Submitted',submitted_by=?,submitted_at=?,status_note=? WHERE id=?", (u["id"], stamp, note, sheet_id))
         event, detail = "Sent for approval", f"Payable {_inr(payable)}" + (f". {note}" if note else "")
     elif act == "Approve":
@@ -271,6 +284,8 @@ def action(db, u, sheet_id, p):
         raise ValueError("Unknown action.")
     version = _bump(db, sheet_id)
     se._history(db, u, sheet_id, version, event, detail)
+    if act == "Submit" and unbanked:
+        se._history(db, u, sheet_id, version, "Bank account not added", unbanked)
     if act == "Return":
         # Back in draft: advances given inside the sheet's period and not yet taken off anywhere are matched now,
         # the same as when a sheet is first created.

@@ -7,13 +7,15 @@ employee who did the work (a friend's or family member's account), so the record
 * ``relation``       how the account holder relates to the employee
 * ``pc_name``        project coordinator name, which can be filled in later
 
-Bank details can be saved at any time, or while assigning them to a payee on a wage comparison
-(regular or FE), including after the comparison is approved. Assigning bank details never changes
+Every worker's account is chosen on the draft, before the sheet is sent for checking; without one the
+reason is written. It can still be changed after the comparison is approved. Assigning bank details never changes
 an amount, a count or an approval; it is audited. A bank payment sheet lists the approved payees with
 their assigned accounts. It is not a payment record: the actual transfer is recorded under Payments.
 """
 import re
+from decimal import Decimal
 
+from access import no_bank
 from accounts import finance, payer
 from database import audit, clean, insert, now, one, require, rows
 
@@ -197,6 +199,85 @@ def assign_payee(db, u, payee_id, p):
     return payee_id
 
 
+GOOD = "b.archived IS NULL AND b.account_no!='' AND b.ifsc!=''"
+
+
+def usual_for_supervisor(db, s):
+    """The account on this supervisor's latest other sheet, offered as a button. Nothing is offered when that sheet had
+    no account, or when either sheet carries another person's name."""
+    r = db.execute("SELECT e.beneficiary,e.name,m.name master FROM fs_expense_sheet e JOIN fs_supervisor m ON m.id=e.supervisor WHERE e.supervisor=? AND e.id!=? "
+                   "AND coalesce(e.status,'Draft')!='Rejected' AND (e.beneficiary IS NOT NULL OR coalesce(e.status,'Draft')!='Draft') ORDER BY e.period_end DESC,e.id DESC LIMIT 1",
+                   (s["supervisor"], s["id"])).fetchone()
+    same = lambda a, b: clean(a, 200).casefold() == clean(b, 200).casefold()
+    if not r or not r["beneficiary"] or not same(r["name"], r["master"]) or not same(s["name"], r["master"]):
+        return None
+    b = db.execute(f"SELECT b.id,b.name,b.bank,b.account_no,b.ifsc FROM beneficiary b WHERE b.id=? AND {GOOD}", (r["beneficiary"],)).fetchone()
+    return dict(b) if b else None
+
+
+def _last_accounts(db, cid):
+    """(payee, account) for the workers without an account whose account on their latest sheet of the same ULB and wage type is certain.
+    A worker linked to a person is matched by that person. Others need the same name and no clash of Scanify ID; two possible accounts give none."""
+    from wage_comparisons import _same_name
+    c = one(db, "SELECT ulb,app_id,wage_type FROM wage_comparison WHERE id=?", (cid,))
+    here = rows(db, "SELECT y.id,y.name,y.person,y.beneficiary,y.claim,l.qr_emp_id code FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line WHERE l.comparison=?", (cid,))
+    seen = {}  # key -> {sheet: its rows}, oldest sheet first
+    for r in rows(db, """SELECT c.id sheet,c.status,y.name,y.person,y.beneficiary,l.qr_emp_id code,c.ulb,c.app_id FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line
+            JOIN wage_comparison c ON c.id=l.comparison WHERE c.id!=? AND c.wage_type=? AND c.status NOT IN ('Rejected','Revised') ORDER BY c.period_to,c.id""", (cid, c["wage_type"])):
+        if _same_name(r["ulb"]) == _same_name(c["ulb"]) or (c["app_id"] and r["app_id"] == c["app_id"]):
+            for key in [("name", _same_name(r["name"]))] + ([("person", r["person"])] if r["person"] else []):
+                seen.setdefault(key, {}).setdefault(r["sheet"], []).append(r)
+
+    def last(key):  # a draft on which nobody chose this worker's account yet says nothing
+        return next((x for x in reversed(list(seen.get(key, {}).values())) if x[0]["status"] != "Draft" or any(r["beneficiary"] for r in x)), [])
+    found = []
+    for y in here:
+        if y["beneficiary"] or y["claim"]:
+            continue
+        name = _same_name(y["name"])
+        before = last(("person", y["person"]) if y["person"] else ("name", name))
+        if not y["person"]:
+            twice = sum(_same_name(x["name"]) == name for x in here) > 1
+            before = [r for r in before if (r["code"] and r["code"] == y["code"]) or (not twice and not (r["code"] and y["code"]))]
+        accounts = {r["beneficiary"] for r in before}
+        b = db.execute(f"SELECT b.id,b.name,b.account_no FROM beneficiary b WHERE b.id=? AND {GOOD}", (next(iter(accounts)),)).fetchone() if len(accounts) == 1 and None not in accounts else None
+        if b:
+            found.append((y, b))
+    return found
+
+
+def use_last_accounts(db, u, cid):
+    """The button "Use last time's accounts" on a wage sheet: fills only the workers who have none, and lists each one in the history."""
+    payer(u)
+    require(one(db, "SELECT status FROM wage_comparison WHERE id=?", (cid,))["status"] not in {"Rejected", "Revised"}, "This sheet is closed.")
+    done = []
+    for y, b in _last_accounts(db, cid):
+        if db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (y["id"],)).fetchone():
+            continue
+        db.execute("UPDATE wage_comparison_payee SET beneficiary=? WHERE id=?", (b["id"], y["id"]))
+        done.append(f"{y['name']} \u2192 {b['name']} \u00b7\u00b7\u00b7\u00b7{b['account_no'][-4:]}")
+    require(done, "No account from an earlier sheet can be used. Choose each account below.")
+    audit(db, u["id"], "Assigned bank details", "wage_comparison", cid, "Same account as last time: " + ", ".join(done))
+    return dict(filled=len(done), missing=without_account(db, cid))
+
+
+def without_account(db, cid):
+    """Workers on a wage sheet who are to be paid and have no usable bank account yet."""
+    return [r["name"] for r in rows(db, f"SELECT y.name,y.amount FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line LEFT JOIN beneficiary b ON b.id=y.beneficiary AND {GOOD} "
+                                        "WHERE l.comparison=? AND y.claim IS NULL AND coalesce(y.hold_note,'')='' AND b.id IS NULL ORDER BY l.position,y.position", (cid,))
+            if Decimal(str(r["amount"] or 0)) > 0]
+
+
+def need_accounts(missing, p):
+    """Bank accounts are added before a sheet is sent for checking. Without one, the reason goes into the sheet's history."""
+    why = clean(p.get("bank_note"), 300)
+    if not missing:
+        return ""
+    names = ", ".join(missing[:4]) + (f" and {len(missing) - 4} more" if len(missing) > 4 else "")
+    require(len(why) >= 3, f"Add the bank account first: {names}. If there is none, write why (for example: paid in cash).")
+    return f"No bank account for {names}: {why}"
+
+
 def suggestions(db, u, name="", code=""):
     """Saved bank details most likely to belong to this payee: same employee code, same employee
     name, or used for the same payee name before."""
@@ -211,12 +292,16 @@ def suggestions(db, u, name="", code=""):
 
 def payees(db, u, cid):
     finance(u)
-    return rows(db, "SELECT y.id,y.name,y.amount,y.beneficiary,y.claim,y.hold_note,y.hold_by,l.label,l.position,l.book_ref,l.qr_emp_id,l.scanify_name,"
+    found = rows(db, "SELECT y.id,y.name,y.amount,y.beneficiary,b.archived bank_archived,y.claim,y.hold_note,y.hold_by,l.label,l.position,l.book_ref,l.qr_emp_id,l.scanify_name,"
                     "b.name holder,b.bank,b.account_no,b.ifsc,b.employee_name,b.relation,b.pc_name,"
                     "w.id payment,w.paid_on,w.utr,w.paid_from,w.holder paid_holder,w.account_no paid_account "
                     "FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line LEFT JOIN beneficiary b ON b.id=y.beneficiary "
                     "LEFT JOIN wage_payment w ON w.payee=y.id AND w.reversed IS NULL "
                     "WHERE l.comparison=? ORDER BY l.position,y.position", (cid,))
+    if no_bank(u):  # they check the wages; the accounts belong to those who pay
+        for x in found:
+            x.update({k: None for k in ("beneficiary", "holder", "bank", "account_no", "ifsc", "relation", "utr", "paid_from", "paid_holder", "paid_account")})
+    return found
 
 
 def _short(d):

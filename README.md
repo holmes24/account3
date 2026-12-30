@@ -63,8 +63,11 @@ For expense settlement, record the company payment once under **Approvals → Re
 | --- | --- |
 | FS, LS, LSS | Own submissions, documents and status |
 | PCS | Own and assigned team submissions and team confirmation |
-| Accounts | All teams, evidence, rates, reconciliation, verification and payment recording |
-| Signatory | All Accounts functions, authorization, deduction decisions, privileged account setup and bank sheet export |
+| Accounts (junior accounts) | First check. All teams, evidence, rates, reconciliation, verification and payment recording |
+| Verifier (accountant) | Second check, with everything Accounts can open and do. Can correct a sheet during the first check; only the first check itself stays with Accounts |
+| Signatory (project manager) | Final approval only: expense, wage, fooding and advance sheets waiting for that approval, and approved sheets, with filters, the full sheet, Excel and print. No drafts, bills, QR, bank or payment pages. Gives out logins and sets up connections |
+
+The Signatory also sees the checking screens while nobody else can do both checks (no Accounts login, or one Accounts login and no Verifier), and records payments only while there is no Accounts or Verifier login. The rules are in `access.py` and are checked on the server for every request.
 
 The first-run account is created on loopback. Sessions use HttpOnly, same-site cookies and expire after 12 hours. Passwords use PBKDF2 with per-user salts. Original documents require a signed-in session. Protect the app data folder with the Windows account's access controls and drive encryption appropriate to the organization.
 

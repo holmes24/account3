@@ -46,7 +46,7 @@ def migrate(db):
 
 
 def _fin(u):
-    require(u["role"] in FINANCE, "An Accounts or Signatory login is needed.")
+    require(u["role"] in FINANCE, "An accounts or project manager login is needed.")
 
 
 def _read(u):
@@ -206,8 +206,10 @@ def decide_backdated(db, u, bid, p):
     r = one(db, "SELECT * FROM backdated_plates WHERE id=?", (bid,))
     act = clean(p.get("action"), 20)
     note = clean(p.get("note"), 300)
+    from access import only
+    only(u, act, {"approve", "reject"})
     if act in ("approve", "reject"):
-        require(u["role"] == "Signatory", "A Signatory approves back-dated plates.")
+        require(u["role"] == "Signatory", "The project manager approves back-dated plates.")
         require(r["status"] == "Waiting for approval", "This entry is already decided.")
         if act == "reject":
             require(len(note) >= 3, "Give the reason for rejecting.")

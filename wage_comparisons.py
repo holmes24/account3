@@ -12,6 +12,7 @@ import json
 import re
 from decimal import Decimal, ROUND_HALF_UP
 
+from access import only
 from accounts import allow_doc, finance, sign
 from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
 
@@ -454,6 +455,22 @@ def create(db, u, p):
     return cid
 
 
+def _keep_accounts(db, cid, p):
+    """The FE screens post names without accounts. The same worker on the same line keeps the account already chosen."""
+    old = {}
+    for r in rows(db, "SELECT p.name,p.person,p.beneficiary,l.qr_emp_id,l.book_ref FROM wage_comparison_payee p JOIN wage_comparison_line l ON l.id=p.line WHERE l.comparison=?", (cid,)):
+        for ref in {("id", str(r["qr_emp_id"] or "")), ("book", str(r["book_ref"] or ""))}:
+            if ref[1]:
+                old.setdefault((*ref, _same_name(r["name"])), set()).add((r["person"], r["beneficiary"]))
+    for line in p.get("lines") or []:
+        for payee in (line.get("payees") or []) if isinstance(line, dict) else []:
+            if isinstance(payee, dict) and "beneficiary" not in payee:
+                name = _same_name(payee.get("name"))
+                was = old.get(("id", str(line.get("qr_emp_id") or ""), name)) or old.get(("book", str(line.get("book_ref") or ""), name)) or ()
+                if len(was) == 1:
+                    payee["person"], payee["beneficiary"] = next(iter(was))
+
+
 def update(db, u, cid, p):
     finance(u)
     c = one(db, "SELECT * FROM wage_comparison WHERE id=?", (cid,))
@@ -461,11 +478,12 @@ def update(db, u, cid, p):
     if reviewing:
         import review_flow as rf
         review = rf.state(db, u, rf.WAGE, cid)
-        require(review["can"]["check"], "Only the current checker can edit these wages.")
+        require(review["can"]["correct"], "Only the current checker or the accountant can edit these wages.")
     else:
         require(c["status"] in OPEN, "Only drafts and sheets under first or second check can be edited.")
     require(str(c["version"]) == str(p.get("version")), "This comparison changed. Reopen it before saving.")
     pcs = _docs(db, u, p)
+    _keep_accounts(db, cid, p)
     legacy = not c["snapshot"] or one(db, "SELECT kind FROM scanify_snapshot WHERE id=?", (c["snapshot"],))["kind"] == "fe_work"
     result = compute(db, p, historical=legacy and str(c["snapshot"] or "") == str(p.get("snapshot") or ""))
     _guard_workers(db, result, cid, c["revises"])
@@ -474,8 +492,8 @@ def update(db, u, cid, p):
         for line in result["lines"]:
             for payee in line["payees"]:
                 if payee["beneficiary"]:
-                    require(any(all(payee[k] == old[k] for k in ("name", "person", "beneficiary")) for old in assigned),
-                            "Use bank details to change the account assigned to a worker.")
+                    require(any(_same_name(payee["name"]) == _same_name(old["name"]) and all(payee[k] == old[k] for k in ("person", "beneficiary")) for old in assigned),
+                            f"{payee['name']}: choose the bank account again in Bank payment details after saving.")
         require(not result["blocking"], "Resolve all wage issues before saving this check.")
         require(str(p.get("snapshot") or "") == str(c["snapshot"] or ""), "Return to draft to change the source snapshot.")
     held = rows(db, "SELECT l.label,p.name,p.hold_note,p.hold_by FROM wage_comparison_payee p JOIN wage_comparison_line l ON l.id=p.line WHERE l.comparison=? AND p.hold_note!=''", (cid,))
@@ -505,6 +523,8 @@ def get(db, u, cid):
         line["payees"] = rows(db, "SELECT * FROM wage_comparison_payee WHERE line=? ORDER BY position", (line["id"],))
         line["mismatch"] = [x for x in CATS if line[f"field_{x}"] is not None and line[f"acct_{x}"] is not None and line[f"field_{x}"] != line[f"acct_{x}"]]
     c["history"] = rows(db, "SELECT a.event,a.detail,a.time,p.name FROM audit a LEFT JOIN person p ON p.id=a.actor WHERE a.entity='wage_comparison' AND a.entity_id=? ORDER BY a.id DESC", (cid,))
+    import bank_details
+    c["no_account"] = bank_details.without_account(db, cid)
     c["claims"] = rows(db, "SELECT DISTINCT y.claim id FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line WHERE l.comparison=? AND y.claim IS NOT NULL", (cid,))
     return c
 
@@ -559,6 +579,7 @@ def action(db, u, cid, p):
     require(str(c["version"]) == str(p.get("version")), "This comparison changed. Reopen it before continuing.")
     act = clean(p.get("action"))
     note = clean(p.get("note"), 1000)
+    only(u, act, {"Approve", "Reject"})
     stamp = now()
     if act == "Submit":
         finance(u)
@@ -566,12 +587,14 @@ def action(db, u, cid, p):
         fresh = _verify_unchanged(db, c)
         require(fresh["blocking"] == 0, "Resolve every missing count, unmapped category and unconfirmed identity before submitting: " + "; ".join(fresh["issues"][:5]))
         _guard_saved(db, c)
+        import bank_details
+        note = ". ".join(x for x in (note, bank_details.need_accounts(bank_details.without_account(db, cid), p)) if x)
         db.execute("UPDATE wage_comparison SET status='Submitted',submitted_by=?,submitted=? WHERE id=?", (u["id"], stamp, cid))
         if c["snapshot"]:
             from scanify import lock_snapshot
             lock_snapshot(db, c["snapshot"], u["id"], f"Used by wage comparison {cid}")
     elif act == "Confirm":
-        raise ValueError("Wage sheets no longer wait for the coordinator. The Signatory asks the coordinator a question on the sheet when something is unclear.")
+        raise ValueError("Wage sheets no longer wait for the coordinator. The project manager asks the coordinator a question on the sheet when something is unclear.")
     elif act == "Approve":
         sign(u)
         require(c["status"] in {"Submitted", "Coordinator confirmed"}, "This comparison is not awaiting approval.")
@@ -685,7 +708,16 @@ def _line_row(line):
 
 def _status_line(c):
     paid = "Payment is recorded separately in Payments; this sheet is not a payment record."
-    return [f"Status: {c['status']}" + (f" by {c.get('approved_name')} on {c['approved'][:10]}" if c["status"] == "Approved" else ""), paid]
+    return [f"Status: {c['status']}" + (f" by {c.get('approved_name')} on {c['approved'][:10]}" if c["status"] == "Approved" else ""), *([_held(c)] if _held(c) else []), paid]
+
+
+def _held(c):
+    """What is held back on a wage sheet and what is left to pay, in one sentence."""
+    held = [y for line in c["lines"] for y in line["payees"] if y["hold_note"]]
+    if not held:
+        return ""
+    back = sum((Decimal(str(y["amount"])) for y in held), Decimal(0))
+    return f"Held back: Rs.{fmt(back)} ({', '.join(y['name'] for y in held)}). To pay now: Rs.{fmt(Decimal(str(c['total'])) - back)}"
 
 
 def xlsx(db, u, cid):
@@ -745,8 +777,8 @@ def report(db, u, cid, paid_from=""):
     from database import PAYERS
     from bank_details import _sheet_rows
     c, items = _sheet_rows(db, u, cid, everyone=True)
-    return wage_format.report(items, c["period_from"], c["period_to"], clean(paid_from, 60), bank=u["role"] in PAYERS,
-                              note="" if c["status"] == "Approved" else "NOT APPROVED", fe=c["wage_type"] == "FE wages")
+    return wage_format.report(items, c["period_from"], c["period_to"], clean(paid_from, 60), bank=u["role"] in PAYERS and not u.get("approver"),
+                              note=". ".join(x for x in ("" if c["status"] == "Approved" else "NOT APPROVED", _held(c)) if x), fe=c["wage_type"] == "FE wages")
 
 
 def pdf(db, u, cid):

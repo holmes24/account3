@@ -6,12 +6,12 @@ import {STAGE} from './hub';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
 import {ChevronLeft,ChevronRight,MessageCircle,Search,Plus,Check,QrCode,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
-import {api,sum,Modal,FIN,PAYERS} from './lib';
+import {api,sum,Modal,FIN,isPayer} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
 import {SupervisorLinks,SendBack} from './supervisor-links';
 import {WhatsAppInbox} from './whatsapp-inbox';
-import {PayPanel,StatePill,STATE_LABEL} from './supervisor-pay';
+import {usable,PayPanel,StatePill,STATE_LABEL} from './supervisor-pay';
 import {Settlement} from './supervisor-settlement';
 
 /* Field supervisor expense sheets, entered by hand from the paper form. */
@@ -656,7 +656,7 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  // While a sheet is with this person for checking, its bills are corrected in the Checking part of the sheet.
  const rv=useReview('expense',id,s?.version),review=s?.pay?.status==='Submitted'?rv.d:null;
  const proposed=Object.keys(review?.proposal||{}).length>0;
- const canCorrect=canWrite&&!!review?.turn&&!!review?.can?.check&&review.editable?.length>0&&!proposed;
+ const canCorrect=canWrite&&!!review?.can?.correct&&(review.turn||user?.role==='Verifier')&&review.editable?.length>0&&!proposed;
  const [fixes,Fixes]=useState<any>({}),[fixError,FixError]=useState(''),[fixing,Fixing]=useState(false),[closed,Closed]=useState(0);
  const same=(a:any,b:any)=>[...new Set([...Object.keys(a||{}),...Object.keys(b||{})])].every(c=>String(a?.[c]||'')===String(b?.[c]||''));
  const setFix=(l:any,p:any)=>{FixError('');Fixes((all:any)=>{const next={...all};
@@ -717,11 +717,12 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
  const act=(action:string)=>async(note='')=>{await api(`supervisor-expenses/${id}/action`,{action,note,version:s.version});await again()};
  const settled=s.pay?.status==='Approved'&&!Number(s.pay.approved_amount)&&!Number(s.pay.paid);
  const state=s.pay?.status==='Approved'&&(s.pay.state==='Paid'||settled)?'Paid':s.pay?.status||'Draft';
- const minus=Number(s.settlement?.excess)>0,payer=canWrite&&PAYERS.includes(user?.role),toPay=()=>document.getElementById('sheet-pay')?.scrollIntoView({behavior:'smooth',block:'start'});
+ const minus=Number(s.settlement?.excess)>0,payer=canWrite&&isPayer(user),toPay=()=>document.getElementById('sheet-pay')?.scrollIntoView({behavior:'smooth',block:'start'});
  const lastPaid=(s.pay?.payments||[]).filter((x:any)=>!x.reversed).slice(-1)[0];
- const actions=<ActionBar fix={canCorrect?{count:fixCount,error:fixError,busy:fixing,save:saveFixes,undo:()=>{Fixes({});FixError('');Closed(n=>n+1)}}
+ const actions=<ActionBar fix={canCorrect?{count:fixCount,text:review.turn?undefined:'Save the changes. The sheet stays with junior accounts for the first check, then it comes to you.',error:fixError,busy:fixing,save:saveFixes,undo:()=>{Fixes({});FixError('');Closed(n=>n+1)}}
    :drafting&&dirty&&!edit?{count:1,title:'Your changes are not saved yet',text:cached?'They are kept in this tab. Save them to update the sheet.':'Save them to update the sheet.',label:'Save now',error:lineError,busy:saving||invalidLines(draftLines||s.lines),working:saving,save:saveLines,undo:undoLines}:null} rv={rv} user={user} state={state} changed={again}
-  send={canWrite&&state==='Draft'?{why:dirty?'Press “Save expense lines” first.':s.pay.blockers.join(' '),run:act('Submit')}:null}
+  send={canWrite&&state==='Draft'?{why:dirty?'Press “Save expense lines” first.':s.pay.blockers.join(' '),bank:!usable(s.pay.bank)&&Number(s.checks?.payable_total)>0?{text:`No bank account is chosen for ${s.name}.`,go:payer?()=>{const x=document.getElementById('sheet-pay');x?.scrollIntoView({behavior:'smooth',block:'center'});(x?.querySelector('select[data-nobank]') as HTMLElement|null)?.focus({preventScroll:true})}:null}:null,
+   run:async(bank_note='')=>{await api(`supervisor-expenses/${id}/action`,{action:'Submit',bank_note,version:s.version});await again()}}:null}
   approve={user?.role==='Signatory'?{label:minus?`Approve (nothing to pay, supervisor owes ${inr(s.settlement.excess)})`:`Approve ${inr(s.checks?.payable_total)}`,run:act('Approve')}:null}
   pay={payer&&user?.duties?.pay&&state==='Approved'?{amount:inr(s.pay.balance),run:toPay}:null}
   menu={canWrite?[
@@ -767,10 +768,10 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
       confirm={`Confirm these expenses belong to ${s.name} (${pair.target_code}). Move all saved bills and deductions from ${pair.original} (${pair.source_code}) and remove the empty draft? Both supervisor profiles will remain.`}
       run={async()=>{const r=await api(`supervisor-expenses/${pair.source}/merge`,{into:pair.target,version:pair.version,into_version:pair.into_version,confirm_move:pair});changed();if(Number(id)===r.id)load();else reopen(r.id)}}/>
     </Note>)}
-    {drafting&&exceptions.length>0&&<div className="wb-note warn checkbox-list" role="note"><b>{exceptions.length} line{exceptions.length===1?' needs':'s need'} checking</b><ul>{exceptions.map(({l,real}:any)=><li key={l.id}><b>{ddmmyyyy(l.date)} · {Object.entries(l.amounts).map(([c,v]:any)=>`${c} ${inr(v)}`).join(', ')}</b>{l.description?` (${l.description})`:''}: {real.map((f:string)=>{const only=Object.keys(l.amounts);return only.length===1&&f.startsWith(only[0]+': ')?f.slice(only[0].length+2).replace(/^./,c=>c.toUpperCase()):f}).join(' ')}</li>)}</ul>Nothing is cut by itself. To cut an amount, type it in the Less box under that amount.{s.checks.provisional?' Some limits are still waiting for the Signatory under Expense limits.':''}</div>}
+    {drafting&&exceptions.length>0&&<div className="wb-note warn checkbox-list" role="note"><b>{exceptions.length} line{exceptions.length===1?' needs':'s need'} checking</b><ul>{exceptions.map(({l,real}:any)=><li key={l.id}><b>{ddmmyyyy(l.date)} · {Object.entries(l.amounts).map(([c,v]:any)=>`${c} ${inr(v)}`).join(', ')}</b>{l.description?` (${l.description})`:''}: {real.map((f:string)=>{const only=Object.keys(l.amounts);return only.length===1&&f.startsWith(only[0]+': ')?f.slice(only[0].length+2).replace(/^./,c=>c.toUpperCase()):f}).join(' ')}</li>)}</ul>Nothing is cut by itself. To cut an amount, type it in the Less box under that amount.{s.checks.provisional?' Some limits are still waiting for the project manager under Expense limits.':''}</div>}
     {s.overlaps?.length>0&&<Note kind="warn"><b>{s.name} has another sheet for overlapping dates: {s.overlaps.map((o:any)=>`${ddmmyyyy(o.period_start)} to ${ddmmyyyy(o.period_end)}`).join(', ')}.</b> Merge them below so the same expenses are not paid twice.</Note>}
     {s.note&&<Note>{s.note}</Note>}
-    {!team&&(drafting||(user?.role==='Accounts'&&s.pay?.status==='Submitted'))&&!!(s.qr_inbox?.pending||s.qr_inbox?.unallocated)&&<Note kind="warn">{[s.qr_inbox.pending&&`${s.qr_inbox.pending} shop QR${s.qr_inbox.pending===1?' is':'s are'} not paid yet`,s.qr_inbox.unallocated&&`${inr((s.qr_inbox.unallocated/100).toFixed(2))} paid by QR is not on a sheet yet`].filter(Boolean).join(', and ')} for these dates. {drafting?'Press “Add QR” beside the expense it was for.':'Open QR payments to link them.'}</Note>}
+    {!team&&(drafting||(['Accounts','Verifier'].includes(user?.role)&&s.pay?.status==='Submitted'))&&!!(s.qr_inbox?.pending||s.qr_inbox?.unallocated)&&<Note kind="warn">{[s.qr_inbox.pending&&`${s.qr_inbox.pending} shop QR${s.qr_inbox.pending===1?' is':'s are'} not paid yet`,s.qr_inbox.unallocated&&`${inr((s.qr_inbox.unallocated/100).toFixed(2))} paid by QR is not on a sheet yet`].filter(Boolean).join(', and ')} for these dates. {drafting?'Press “Add QR” beside the expense it was for.':'Open QR payments to link them.'}</Note>}
     {drafting&&<ReceiptChecks lines={s.lines}/>}
     <div className="auditFilter"><h3>Expense lines</h3><div role="group" aria-label="Filter expense lines">{[['all','All lines',reviewedLines.length],['flagged','To check',exceptions.length],['bills_awaited','Bills to come',pendingBills.length]].map(([key,label,count])=><button key={key} className="soft" aria-pressed={lineFilter===key} onClick={()=>setLineFilter(key)}>{label} ({count})</button>)}
       {canWrite&&s.pay?.status==='Draft'&&<button type="button" className="soft" disabled={billActive} onClick={()=>dirty?notify("Save expense lines before uploading a bill."):billPicker.current?.click()}><Upload size={14}/>Upload bill</button>}
@@ -794,11 +795,11 @@ export function SheetView({id,initialLines="all",opts,close,changed,addBill,canW
       </tbody></table></div></details>}
     </>:visibleLines.length>0&&<>
      <BillList key={lineFilter} items={visibleLines} whole={lineFilter==='all'} status={s.pay?.status||s.status} remark={s.pay?.status==='Submitted'&&rv.d?.can?.remark?(row:string)=>{rv.Ask({kind:rv.d.kinds[0],text:'',row_ref:row});setTimeout(()=>document.getElementById('sheet-remarks')?.scrollIntoView({behavior:'smooth',block:'center'}),50)}:null} edits={canWrite&&s.pay?.status!=='Rejected'} fix={canCorrect?{edits:fixes,set:setFix,save:saveFixes,closed}:null} changed={async()=>{await load();changed()}}/>
-     {exceptions.length>0&&<p className="muted small">⚠ lines are above a limit or need a look. Nothing is cut by itself.{s.checks.provisional?' Some limits are still waiting for the Signatory under Expense limits.':''}</p>}</>}
+     {exceptions.length>0&&<p className="muted small">⚠ lines are above a limit or need a look. Nothing is cut by itself.{s.checks.provisional?' Some limits are still waiting for the project manager under Expense limits.':''}</p>}</>}
     <div id="sheet-money" className="sheetmoney">
     <Settlement s={s} id={id} canWrite={canWrite} team={team} holds={!!rv.d?.can?.hold} user={user} changed={async()=>{await load();changed()}}/>
     {s.pay?.status!=='Draft'&&<ReviewPanel rv={rv} user={user} changed={again}/>}
-    {!team&&(s.pay?.status==='Approved'||(payer&&(s.pay?.status!=='Submitted'||user?.role==='Accounts')))&&<div id="sheet-pay"><PayPanel s={s} id={id} user={user} canWrite={canWrite} compare={compare} changed={again}/></div>}
+    {!team&&(s.pay?.status==='Approved'||(payer&&(s.pay?.status!=='Submitted'||['Accounts','Verifier'].includes(user?.role))))&&<div id="sheet-pay"><PayPanel s={s} id={id} user={user} canWrite={canWrite} compare={compare} changed={again}/></div>}
     </div>
     <SheetFacts s={s} id={id} canWrite={canWrite} changed={async()=>{await load();changed()}}/>
     <details className="fold"><summary>Category totals</summary>
@@ -841,8 +842,8 @@ function UploadForm({opts,preset,close,saved}:any){
 
 const UP_PILL:any={Settled:['good','Final sheet saved'],Replaced:['grey','Replaced by a later upload'],Returned:['red','Sent back to supervisor'],Open:['amber','To decide'],Reading:['blue','Reading the photo…'],Photo:['amber','Photo to check']};
 const upPill=(st:string)=>{const [t,l]=UP_PILL[st]||['grey',st];return <span className={'pill '+t}>{l}</span>};
-const KIND_TONE:any={'Match':'good','Amount differs':'amber','Only in upload':'blue','Only in records':'red','Outside period':'grey'};
-const KIND_LABEL:any={'Match':'Same','Amount differs':'Different amount','Only in upload':'Only on supervisor\'s sheet','Only in records':'Not on supervisor\'s sheet','Outside period':'Outside the period'};
+const KIND_TONE:any={'Likely':'blue','Match':'good','Amount differs':'amber','Only in upload':'blue','Only in records':'red','Outside period':'grey'};
+const KIND_LABEL:any={'Likely':'Probably the same','Match':'Same','Amount differs':'Different amount','Only in upload':'Only on supervisor\'s sheet','Only in records':'Not on supervisor\'s sheet','Outside period':'Outside the period'};
 const CHOICE_LABEL:any={keep:'Keep',exclude:'Leave out',recorded:'Use our amount',uploaded:'Use supervisor\'s amount',custom:'Type the amount',include:'Add to final sheet'};
 const CHOICES:any={'Match':['keep','exclude'],'Amount differs':['recorded','uploaded','custom','exclude'],'Only in upload':['include','exclude'],'Only in records':['include','exclude'],'Outside period':['exclude']};
 
@@ -851,31 +852,59 @@ function CompareView({id,close,changed,canWrite,openSheet,fixPhoto}:any){
  const [d,err,load]=useLoad<any>('supervisor-expenses/uploads/'+id);
  const [x,X]=useState<any>(null);const data=x||d;
  const [kind,K]=useState(''),[e2,E2]=useState(''),[reason,R]=useState(''),[draft,Dr]=useState<any>({});
- const decide=async(decisions:any)=>{E2('');try{X(await api(`supervisor-expenses/uploads/${id}/decide`,{decisions}))}catch(e:any){E2(e.message)}};
+ const send=async(body:any)=>{E2('');try{X(await api(`supervisor-expenses/uploads/${id}/decide`,body))}catch(e:any){E2(e.message)}};
+ const decide=(decisions:any)=>send({decisions});
  if(!data)return <Modal title="Compare supervisor sheet" onClose={close} wide><div className="pad">{err?<ErrorText e={err}/>:'Loading…'}</div></Modal>;
  const open=data.status==='Open'&&canWrite,paper=data.sheet_photo;
- const rowsShown=data.rows.filter((r:any)=>!kind||r.kind===kind||(kind==='Undecided'&&!r.decision));
+ // Rows that are probably one expense are shown, counted and confirmed as one row.
+ const joined=(r:any)=>r.group&&!r.apart;
+ const units=data.rows.filter((r:any,i:number)=>!joined(r)||data.rows.findIndex((o:any)=>o.group===r.group)===i)
+  .map((r:any)=>{if(!joined(r))return {...r,show:r.kind};const all=data.rows.filter((o:any)=>o.group===r.group);
+   const done=all.every((o:any)=>o.decision);
+   return {...r,show:done?'Match':'Likely',decision:done,ours:all.filter((o:any)=>o.recorded),theirs:all.filter((o:any)=>o.uploaded)}});
+ const undecided=units.filter((r:any)=>!r.decision).length;
+ const likely=units.filter((r:any)=>r.show==='Likely');
+ const rowsShown=units.filter((r:any)=>!kind||r.show===kind||(kind==='Undecided'&&!r.decision));
  const used=data.categories.filter((c:string)=>(!paper&&STD_CATS.includes(c))||Number(data.recorded_totals[c])||Number(data.uploaded_totals[c])||Number(data.final_totals[c]));
- const pending=(k:string)=>data.rows.filter((r:any)=>r.kind===k&&!r.decision);
+ const pending=(k:string)=>data.rows.filter((r:any)=>r.kind===k&&!r.decision&&!joined(r));
  // An amount the reader was not sure of is never accepted in bulk. A person compares it with the photo first.
  const clear=(k:string)=>pending(k).filter((r:any)=>!r.uploaded?.unsure);
- const unsure=data.rows.filter((r:any)=>r.uploaded?.unsure&&r.kind!=='Match'&&!r.decision).length;
+ const unsure=data.rows.filter((r:any)=>r.uploaded?.unsure&&r.kind!=='Match'&&!r.decision&&!joined(r)).length;
  const bulk=(k:string,choice:string)=>decide(Object.fromEntries((choice==='recorded'?pending(k):clear(k)).map((r:any)=>[r.id,{choice}])));
  const diff=(r:any)=>r.recorded&&r.uploaded?sum([r.uploaded.amount,'-'+r.recorded.amount]):'';
  return <Modal title={`${data.supervisor_name} · ${ddmmyyyy(data.period_start)} to ${ddmmyyyy(data.period_end)}`} sub={`${data.from_link?`Supervisor's sheet received ${stamp(data.received)}`:`Supervisor's file ${data.file_name}, uploaded ${stamp(data.received)} by ${data.uploader_name||'—'}`} · ${data.status==='Settled'?'Final sheet saved':data.status==='Replaced'?'Replaced by a later upload':data.status==='Returned'?'Sent back to supervisor':'Waiting for your decisions'}`} onClose={close} wide>
   <div className={paper?'photosheet ps-compare':'pad'}>{paper&&<PaperPhoto bill={paper}/>}<div className="ps-side">
    {data.stale&&<Note kind="warn">The recorded expenses changed after this sheet was uploaded. Compare again before settling (this clears the decisions). {open&&<Busy cls="textbtn" label="Compare again" run={async()=>{X(await api(`supervisor-expenses/uploads/${id}/recompare`,{}));assign([])}}/>}</Note>}
-   <div className="comparisonHead"><div><h3>Comparison progress</h3><p role="status">{data.rows.length-data.undecided} of {data.rows.length} rows decided · {inr(data.final_total)} {data.undecided?'in decided rows':'final sheet total'}</p></div>
+   <div className="comparisonHead"><div><h3>Comparison progress</h3><p role="status">{units.length-undecided} of {units.length} rows decided · {inr(data.final_total)} {undecided?'in decided rows':'final sheet total'}</p></div>
     {paper?open&&fixPhoto&&<button className="soft" onClick={()=>fixPhoto({id:paper,sup_name:data.supervisor_name,guess:{period_start:data.period_start,period_end:data.period_end}})}><Pencil size={14}/>Correct what was read</button>
      :<a className="soft" href={`/api/supervisor-expenses/uploads/${id}/file`}><Download size={14}/>Supervisor’s original file</a>}</div>
    {open&&(data.photo_notes||[]).map((n:string)=><Note key={n} kind="warn">{n}</Note>)}
    {open&&unsure>0&&<Note kind="warn">{unsure} amount{unsure===1?' was':'s were'} not read clearly from the photo. Compare {unsure===1?'it':'them'} with the photo before you decide. If one is wrong, press “Correct what was read”.</Note>}
    <div className="row gap" style={{marginBottom:10}}>
-    {[['','All',data.rows.length],...Object.entries(data.counts).filter(([,v]:any)=>v>0).map(([k,v])=>[k,KIND_LABEL[k],v]),['Undecided','Still to decide',data.undecided]].map(([k,l,n]:any)=><button key={l} className={'soft small'+(kind===k?' selected':'')} onClick={()=>K(k)}>{l} <b>{n}</b></button>)}
+    {[['','All',units.length],...Object.keys(KIND_LABEL).map(k=>[k,KIND_LABEL[k],units.filter((r:any)=>r.show===k).length]).filter(x=>x[2]>0),['Undecided','Still to decide',undecided]].map(([k,l,n]:any)=><button key={l} className={'soft small'+(kind===k?' selected':'')} onClick={()=>K(k)}>{l} <b>{n}</b></button>)}
    </div>
+   {open&&likely.length>0&&<div className="likely"><div><b>{likely.length} {likely.length===1?'difference is':'differences are'} probably the same expense, written differently</b><small>Check the rows marked “Probably the same”. If you agree, our bill is kept and the supervisor's amount is not added again.</small></div>
+    {likely.length>1&&<Busy cls="primary" label={`All ${likely.length} are the same`} run={()=>send({same:likely.map((r:any)=>r.group)})}/>}</div>}
    <div className="dt-wrap dt-cards fs-sheet"><table className="dt"><thead><tr><th>Date</th><th>Result</th><th>Our records (bills)</th><th className="num">Our amount</th>{!paper&&<th>Supervisor's sheet</th>}<th className="num">Supervisor's amount</th><th className="num">Difference</th><th>Final decision</th></tr></thead>
-    <tbody>{rowsShown.map((r:any)=>{const dec=r.decision||{};const dd=draft[r.id]??dec.amount??'';return <tr key={r.id} className={!r.decision?'fs-undecided':''}>
-     <td data-label="Date">{ddmmyyyy(r.date)}<small>{r.category}</small></td><td data-label="Result"><span className={'pill '+KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</span></td>
+    <tbody>{rowsShown.map((r:any)=>{const dec=r.decision||{};const dd=draft[r.id]??dec.amount??'';
+     if(r.ours){
+      const days=(l:any[])=>[...new Set(l.map((o:any)=>o.date))].map(ddmmyyyy).join(', '),heads=(l:any[])=>[...new Set(l.map((o:any)=>o.category))].join(', ');
+      const d1=days(r.ours),d2=days(r.theirs),h1=heads(r.ours),h2=heads(r.theirs),amounts=(l:any[],k:string)=>l.length>1?<>{inr(sum(l.map((o:any)=>o[k].amount)))}<small>{l.map((o:any)=>inr(o[k].amount)).join(' + ')}</small></>:inr(l[0][k].amount);
+      const done=!!r.decision,name=h1+' on '+d1;
+      return <tr key={'g'+r.group} className={done?'':'fs-undecided'}>
+       <td data-label="Date">{d1}<small>{h1}</small></td>
+       <td data-label="Result"><span className={'pill '+(done?'good':'blue')}>{done?'Same':KIND_LABEL.Likely}</span><small className="why">{r.why}</small></td>
+       <td data-label="Our records">{r.ours.map((o:any)=>o.recorded.description).filter(Boolean).join(' + ')||'—'}{r.ours.some((o:any)=>o.recorded.protected)&&<small>Already on another sheet</small>}</td>
+       <td data-label="Our amount" className="num">{amounts(r.ours,'recorded')}</td>
+       {!paper&&<td data-label="Supervisor’s sheet">{r.theirs.map((o:any)=>o.uploaded.description).filter(Boolean).join(' + ')||'—'}{(d2!==d1||h2!==h1)&&<small>{[d2!==d1&&d2,h2!==h1&&h2].filter(Boolean).join(' · ')}</small>}
+        {r.theirs.flatMap((o:any)=>o.uploaded.photos||[]).map((p:number)=><a key={p} className="linklike small" style={{marginRight:8}} href={`/api/supervisor-expenses/bills/${p}/file`} target="_blank" rel="noopener">See bill</a>)}</td>}
+       <td data-label="Supervisor’s amount" className="num">{amounts(r.theirs,'uploaded')}{paper&&(d2!==d1||h2!==h1)&&<small>{[d2!==d1&&d2,h2!==h1&&h2].filter(Boolean).join(' · ')}</small>}</td>
+       <td data-label="Difference" className="num">{inr('0')}</td>
+       <td data-label="Final decision">{!open?(done?'Our record kept':'—'):done?<span className="row gap">Our record kept <button className="textbtn small" aria-label={'Undo: '+name} onClick={()=>send({undo:[r.group]})}>Undo</button></span>
+        :<span className="row gap"><button className="primary small" aria-label={'Same: '+name} onClick={()=>send({same:[r.group]})}>Same</button><button className="soft small" aria-label={'Not the same: '+name} onClick={()=>send({apart:[r.group]})}>Not the same</button></span>}</td>
+      </tr>}
+     return <tr key={r.id} className={!r.decision?'fs-undecided':''}>
+     <td data-label="Date">{ddmmyyyy(r.date)}<small>{r.category}</small></td><td data-label="Result"><span className={'pill '+KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</span>{open&&r.apart&&<Busy cls="textbtn small" label="Join again" run={()=>send({undo:[r.group]})}/>}</td>
      <td data-label="Our records">{r.recorded?<>{r.recorded.description||'—'}<small>{r.recorded.source&&('Sheet #'+r.recorded.source+' ('+r.recorded.source_status+') ')}{r.recorded.payment_mode}</small></>:'—'}</td><td data-label="Our amount" className="num">{r.recorded?inr(r.recorded.amount):'—'}</td>
      {!paper&&<td data-label="Supervisor’s sheet">{r.uploaded?<>{r.uploaded.description||'—'}<small>{[data.from_link?'':'Excel row '+r.uploaded.row,r.uploaded.payment_mode,r.uploaded.details?.km&&r.uploaded.details.km+' km',r.uploaded.details?.bill_pending?'Bill will come later':r.uploaded.note].filter(Boolean).join(' · ')}</small>{(r.uploaded.photos||[]).map((p:number,i:number)=><a key={p} className="linklike small" style={{marginRight:8}} href={`/api/supervisor-expenses/bills/${p}/file`} target="_blank" rel="noopener">See bill{r.uploaded.photos.length>1?' '+(i+1):''}</a>)}</>:'—'}</td>}<td data-label="Supervisor’s amount" className="num">{r.uploaded?inr(r.uploaded.amount):'—'}{paper&&r.uploaded?.payment_mode&&<small>{r.uploaded.payment_mode}</small>}{r.uploaded?.unsure&&r.kind!=='Match'&&<small className="warn">Check with the photo</small>}</td>
      <td data-label="Difference" className="num">{diff(r)?inr(diff(r)):''}</td>
@@ -894,11 +923,11 @@ function CompareView({id,close,changed,canWrite,openSheet,fixPhoto}:any){
    <div className="dt-wrap"><table className="dt"><thead><tr><th></th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th></tr></thead><tbody>
     <tr><td>Our records (bills)</td>{used.map((c:string)=><td key={c} className="num">{inr(data.recorded_totals[c])}</td>)}<td className="num"><b>{inr(data.recorded_total)}</b></td></tr>
     <tr><td>Supervisor's sheet</td>{used.map((c:string)=><td key={c} className="num">{inr(data.uploaded_totals[c])}</td>)}<td className="num"><b>{inr(data.uploaded_total)}</b></td></tr>
-    <tr className="fs-final"><td><b>Final sheet{data.undecided?' (so far)':''}</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(data.final_totals[c])}</b></td>)}<td className="num"><b>{inr(data.final_total)}</b></td></tr>
+    <tr className="fs-final"><td><b>Final sheet{undecided?' (so far)':''}</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(data.final_totals[c])}</b></td>)}<td className="num"><b>{inr(data.final_total)}</b></td></tr>
    </tbody></table></div>
    <div className="row gap mt">
     {open&&<><input aria-label="Final sheet note" placeholder="Note (optional), e.g. checked with PC" value={reason} onChange={e=>R(e.target.value)} style={{minWidth:260}}/>
-     <Busy label={data.undecided?`Decide ${data.undecided} more row${data.undecided>1?'s':''} first`:'Save final sheet'} disabled={!!data.undecided||data.stale} run={async()=>{await api(`supervisor-expenses/uploads/${id}/settle`,{reason,qr_allocations:allocations});await load();X(null);changed()}}/></>}
+     <Busy label={undecided?`Decide ${undecided} more row${undecided>1?'s':''} first`:'Save final sheet'} disabled={!!undecided||data.stale} run={async()=>{await api(`supervisor-expenses/uploads/${id}/settle`,{reason,qr_allocations:allocations});await load();X(null);changed()}}/></>}
     {data.status==='Settled'&&!data.sheet&&<Note>Comparison complete. These bills are accounted for on their original sheets. Additional payable: {inr(0)}.</Note>}
     {data.status==='Settled'&&data.sheet&&<div className="fs-next"><div><b>✓ Comparison done.</b> Final sheet saved on {stamp(data.settled_at)}: {inr(data.final?.total)}. The supervisor's expense sheet now shows these final lines.<small>Next step: open the expense sheet and press <b>Send for approval</b>.</small></div>{data.sheet&&openSheet&&<button className="primary" onClick={()=>openSheet(data.sheet)}>Go to the expense sheet →</button>}</div>}
     {open&&data.from_link&&<SendBack path={`supervisor-submissions/expenses/${id}/return`} done={async()=>{await load();X(null);changed()}}/>}
@@ -1015,8 +1044,8 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
      <button onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button>
      {canWrite&&<button onClick={()=>M({type:'links'})}><Smartphone size={15}/>Supervisor links</button>}
      {canWrite&&<button onClick={()=>M({type:'whatsapp'})}><MessageCircle size={15}/>WhatsApp</button>}</div></details>
-    {canWrite&&user?.role!=='Verifier'&&<button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button>}
-    {canWrite&&user?.role!=='Verifier'&&<button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button>}</>}>
+    {canWrite&&<button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button>}
+    {canWrite&&<button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button>}</>}>
    <div className="filterbar">
     <div className="stepper" role="group" aria-label="Expense period">
      <button className="iconbtn" aria-label="Previous period" title="Previous period" disabled={!validPeriod} onClick={()=>shiftPeriod(-1)}><ChevronLeft size={16}/></button>
@@ -1071,7 +1100,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
     <small>Approval filter, review queues and totals apply to this page.</small>
    </div>}
    {missed>0&&<p className="muted small" role="status">{missed} more draft sheet{missed===1?'':'s'} outside these dates. <button className="textbtn small" onClick={()=>setAllDates(true)}>Show all dates</button></p>}
-   <div className="reviewQueue" role="group" aria-label="Expense review queues">{REVIEW_QUEUES.filter(({key})=>key==='all'||queue===key||(list&&queueRows(key).length>0)).map(({key,label})=><button key={key} aria-pressed={queue===key} onClick={()=>setQueue(key)}><span>{label}</span><strong>{list?queueRows(key).length:'…'}</strong></button>)}<span className="listtotal">Claimed <b>{inr(total)}</b> · To pay <b>{inr(payable)}</b></span></div>
+   <div className="reviewQueue" role="group" aria-label="Expense review queues">{REVIEW_QUEUES.filter(({key})=>key==='all'||queue===key||(list&&queueRows(key).length>0)).map(({key,label})=><button key={key} aria-pressed={queue===key} onClick={()=>setQueue(key)}><span>{label}</span><strong>{list?queueRows(key).length:'…'}</strong></button>)}<span className="listtotal">Claimed <b>{list?inr(total):'…'}</b> · To pay <b>{list?inr(payable):'…'}</b></span></div>
    <ErrorText e={err}/>
    <DataTable search={false} rows={items} onRow={openReview} initialSort="period_start" cols={[
     {key:'name',label:'Supervisor',render:(r:any)=><span className="fs-who"><AccountLink id={r.supervisor} name={r.name}/><small><button type="button" className="textbtn small" onClick={e=>{e.stopPropagation();openReview(r)}} title={r.supervisor_code}>Open sheet</button></small></span>},{key:'ulb',label:'ULB / PC',render:(r:any)=><span className="fs-who">{r.ulb||'—'}<small>{r.pc_name?'PC '+r.pc_name:'No PC'}</small></span>},
@@ -1079,7 +1108,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
     {key:'total',label:'Claimed',money:true},{key:'less',label:'Less',render:(r:any)=>{const why=[Number(r.deductions)>0&&'cuts '+inr(r.deductions),Number(r.company_paid)>0&&'company QR '+inr(r.company_paid),Number(r.advance)>0&&'advance '+inr(r.advance),Number(r.held)>0&&'held '+inr(r.held),Number(r.old_balance)>0&&'old balance '+inr(r.old_balance),Number(r.released)>0&&'held amount released + '+inr(r.released)].filter(Boolean);return why.length?<span className="nowrap">{Number(r.less)<0?'+ ':'− '}{inr(String(r.less).replace('-',''))}<small>{why.join(' · ')}</small></span>:'—'},num:true},{key:'net_payable',label:'Payable',num:true,render:(r:any)=><Signed v={r.net_payable} note="supervisor owes"/>},
     {key:'state',label:'Status',render:(r:any)=><>{r.state==='Paid'&&!Number(r.approved_amount)&&!Number(r.paid)?<span className={'pill '+(Number(r.owes)>0?'red':'good')}>Nothing to pay</span>:r.state==='Waiting for approval'&&r.turn?<span className={'pill '+(r.mine?'amber':'blue')}>{r.mine?'Your turn: '+(STEP_NAME[r.turn.stage]||r.turn.stage).toLowerCase():STAGE[r.turn.stage]}</span>:<StatePill state={r.state}/>}{r.state==='Part paid'&&<small>{inr(r.balance)} still to pay</small>}</>},
     {key:'flagged',label:'To check',render:(r:any)=><>{r.flagged>0?<span className="pill amber">{r.flagged} line{r.flagged===1?'':'s'}</span>:!r.bills_awaited&&!r.open_uploads&&!r.overlaps&&<span className="muted">—</span>}{r.bills_awaited>0&&<small className="warn">{r.bills_awaited} missing {r.bills_awaited===1?'bill':'bills'}</small>}{r.open_uploads>0&&<small className="warn">Supervisor's sheet to compare</small>}{r.overlaps>0&&<small className="warn">Dates overlap another sheet: open to merge</small>}</>}]}
-    empty={!allDates&&list?.any_dates?`No sheets in these dates. ${list.any_dates} ${list.any_dates===1?'sheet is':'sheets are'} outside them: press “All dates” to see ${list.any_dates===1?'it':'them'}.`:queue!=='all'||st||pc?'No sheets match these filters.':canWrite?'No expense sheets yet. Press “Enter bill” to type in a supervisor’s paper form; the supervisor is added the first time.':'No expense sheets yet.'}/>
+    empty={!list?(err?'The sheets could not be loaded. Press F5 to try again.':'Loading the sheets…'):!allDates&&list.any_dates?`No sheets in these dates. ${list.any_dates} ${list.any_dates===1?'sheet is':'sheets are'} outside them: press “All dates” to see ${list.any_dates===1?'it':'them'}.`:queue!=='all'||st||pc?'No sheets match these filters.':canWrite?'No expense sheets yet. Press “Enter bill” to type in a supervisor’s paper form; the supervisor is added the first time.':'No expense sheets yet.'}/>
   </Section>
   {(uploads.length>0||pendingUploads.length>0)&&<Section title="Uploaded supervisor sheets" sub="Compare each one with our record." actions={historyCount>0&&<button className="soft small" aria-expanded={showHistory} onClick={()=>setShowHistory(!showHistory)}>{showHistory?'Hide history':'Show history ('+historyCount+')'}</button>}>
    {!showHistory&&!pendingUploads.length?<span className="muted small">Nothing to compare.</span>:

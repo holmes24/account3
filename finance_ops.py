@@ -1,7 +1,7 @@
 """Accounts review batches group existing payables. Recording an actual transfer remains a separate action."""
 from decimal import Decimal
 from database import audit, balances, claim_totals, clean, fmt, insert, now, one, require, rows
-from accounts import finance, payer, sign, check_wage_payment
+from accounts import finance, payer, check_wage_payment
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS payment_batch(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -75,7 +75,6 @@ def change_batch(db,u,bid,p):
     if current in STEPS: allowed.update(("On Hold","Rejected"))
     if current=="On Hold": allowed.update(("Draft","Rejected"))
     require(target in allowed,"Invalid payment batch transition.")
-    if target=="Approved":sign(u)
     if target not in {"On Hold", "Rejected"}:
         items = _batch_items(db, bid)
         require(items, "This batch has no claims.")

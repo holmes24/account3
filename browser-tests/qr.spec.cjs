@@ -26,7 +26,7 @@ test('QR register links a payment to an existing Xerox line',async({page})=>{
   await page.getByRole('combobox',{name:'Field supervisor'}).selectOption({label:await page.locator('option').filter({hasText:'QR Supervisor'}).first().innerText()});
   await expect(page.getByRole('button',{name:'Record advance given'})).toBeEnabled();
   const {id}=await sheet.json();
-  const submitted=await page.request.post('/api/supervisor-expenses/'+id+'/action',{data:{action:'Submit'}});
+  const submitted=await page.request.post('/api/supervisor-expenses/'+id+'/action',{data:{action:'Submit',bank_note:'Paid in cash'}});
   expect(submitted.ok()).toBe(true);
   await page.reload();
   await page.getByRole('button',{name:'QR payments',exact:true}).click();

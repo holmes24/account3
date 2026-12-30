@@ -1,7 +1,7 @@
 """Weekly fooding advance: one list for the whole team, Monday to Sunday.
 
 The office's own steps (Process-Fooding sheet):
-  Accounts prepare the week -> the coordinator approves or holds each person -> the Signatory approves ->
+  Accounts prepare the week -> the coordinator approves or holds each person -> the project manager approves ->
   Accounts pay it as an advance -> leave taken in the paid week comes off the next list.
 
 * Only people on the fooding staff list get fooding. Each has their own breakfast, lunch and dinner rate.
@@ -98,7 +98,7 @@ def rates_text(r):
 
 
 def reader(u):
-    require(u["role"] in FINANCE | {"Auditor", "PCS"}, "An Accounts, Signatory, coordinator or Auditor login is needed for weekly fooding.")
+    require(u["role"] in FINANCE | {"Auditor", "PCS"}, "An accounts, project manager, coordinator or Auditor login is needed for weekly fooding.")
 
 
 def monday(value):
@@ -349,8 +349,10 @@ NO_APPROVAL = dict(approved_by=None, approved_at=None)
 
 def act(db, u, p):
     """One action for one or many people: items is [{id, version}]. Nobody else on the list is touched."""
+    from access import only
     reader(u)
     action, note = clean(p.get("action"), 40), clean(p.get("note"), 400)
+    only(u, action, {"Approve", "Hold"})
     require(action in EVENTS, "Choose what to do.")
     asked = p.get("items")
     require(isinstance(asked, list) and 0 < len(asked) <= 500, "Tick at least one person first.")
@@ -392,13 +394,14 @@ def act(db, u, p):
             told.setdefault((x["week_start"], word), []).append(who)
             fields = dict(decision=decision, decision_note=note, decided_by=u["id"], decided_at=now())
         elif action == "Hold":
+            require(not u.get("approver") or st == "Coordinator approved", f"{who} is not waiting for your approval.")
             require(not x["hold"], f"{who} is already on hold.")
             fields = dict(hold=1, hold_note=note)
         elif action == "Release":
             require(x["hold"], f"{who} is not held by Accounts" + (". The coordinator is holding them." if x["decision"] == "Hold" else "."))
             fields = dict(hold=0, hold_note="")
         elif action == "Approve":
-            require(st == "Coordinator approved", f"{who}: {st.lower()}. The Signatory approves only after the coordinator has approved, and not while someone is on hold.")
+            require(st == "Coordinator approved", f"{who}: {st.lower()}. The project manager approves only after the coordinator has approved, and not while someone is on hold.")
             fields = dict(stage="Approved", approved_by=u["id"], approved_at=now())
         elif action == "Back to draft":
             require(x["stage"] != "Draft", f"{who} is already a draft.")

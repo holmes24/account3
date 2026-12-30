@@ -1,8 +1,8 @@
 import React,{useState} from 'react';
 import {X,ChevronDown,Inbox} from 'lucide-react';
 export const blank={people:[],claims:[],documents:[],payments:[],rates:[],beneficiaries:[],mappings:[]};
-// Office logins. Everyone in FIN reads and corrects sheets; only PAYERS record payments and change bank details.
-export const FIN=['Accounts','Verifier','Signatory'],PAYERS=['Accounts','Signatory'];
+// Office logins. Everyone in FIN reads and corrects sheets; only those who pay record payments and change bank details: the project manager does so only while nobody else has an accounts login.
+export const FIN=['Accounts','Verifier','Signatory'],isPayer=(user:any)=>['Accounts','Verifier'].includes(user?.role)||(user?.role==='Signatory'&&user.duties?.pay!==false);
 export async function api(path:string,data?:any){
  const options:any={};
  if(data!==undefined){options.method='POST';if(data instanceof FormData) options.body=data;else{options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(data)}}

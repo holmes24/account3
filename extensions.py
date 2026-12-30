@@ -731,6 +731,11 @@ def build_router(user):
         with connect() as db:
             return bd.payees(db, u, cid)
 
+    @r.post("/wage-comparisons/{cid}/last-accounts")
+    def wc_last_accounts(cid: int, u=Depends(user)):
+        with transaction() as db:
+            return bd.use_last_accounts(db, u, cid)
+
     @r.post("/wage-comparisons/payees/{pid}/bank")
     def wc_payee_bank(pid: int, p: dict, u=Depends(user)):
         with transaction() as db:

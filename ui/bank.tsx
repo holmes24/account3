@@ -1,7 +1,7 @@
 import {wageWeek} from './periods';
 import React,{useEffect,useState} from 'react';
 import {Plus,Download,Pencil,Trash2,RotateCcw,CheckCircle2,Upload,Undo2} from 'lucide-react';
-import {api,sum,PAYERS} from './lib';
+import {api,sum,isPayer} from './lib';
 import {InDates} from './supervisor-pay';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
@@ -161,17 +161,18 @@ export function BankDetailsPage(){
 
 /** On a wage comparison: pick saved bank details per payee, or add new ones, at any time including after approval. */
 export function PayeeBank({c,changed,user}:any){
- const canPay=PAYERS.includes(user?.role);
+ const canPay=isPayer(user);
  const hold=async(p:any)=>{let note='';if(!p.hold_note){const t=window.prompt(`Hold ${p.name}'s wages (${inr(p.amount)})? Type the reason. The others on the sheet can still be paid.`);if(t===null)return;if(t.trim().length<3){M('Type the reason to hold this pay.');return}note=t}try{await api(`wage-comparisons/payees/${p.id}/hold`,{hold:!p.hold_note,note});M('');await load();changed&&changed()}catch(x:any){M(x.message)}};
  const [list,err,load]=useLoad<any[]>('wage-comparisons/'+c.id+'/payees',[c.id,c.version]);
- const [saved,,reloadSaved]=useLoad<any>('bank-details',[]);
+ const [saved,,reloadSaved]=useLoad<any>(canPay?'bank-details':null,[canPay]);
  const [adding,A]=useState<any>(null),[msg,M]=useState('');
  const all=saved?.items||[];
  const closed=['Rejected','Revised'].includes(c.status)||!canPay;
  const assign=async(pid:number,bid:any)=>{await api('wage-comparisons/payees/'+pid+'/bank',{beneficiary:bid?Number(bid):null});M('');await load();changed&&changed()};
  const rank=(p:any)=>{const n=(p.name||'').trim().toLowerCase();const code=String(p.book_ref||'');const hit=(b:any)=>[b.employee_name,b.name].some(x=>(x||'').trim().toLowerCase()===n)||(code&&b.emp_code===code)||(b.used_for||'').toLowerCase().split(',').includes(n);const pool=all.filter((b:any)=>!b.archived||b.id===p.beneficiary);return [...pool.filter(hit),...pool.filter(b=>!hit(b))].map(b=>({...b,match:hit(b)}))};
  const direct=(list||[]).filter(p=>!p.claim);
- const missing=direct.filter(p=>!p.beneficiary&&!p.hold_note).length;
+ const noBank=(p:any)=>!p.beneficiary||!!p.bank_archived||!p.account_no||!p.ifsc;
+ const missing=direct.filter(p=>noBank(p)&&!p.payment&&!p.hold_note).length;
  const approved=c.status==='Approved';
  const payable=(list||[]).filter(p=>approved&&canPay&&!p.claim&&!p.payment&&p.beneficiary&&!p.hold_note);
  const paidRows=direct.filter(p=>p.payment);
@@ -188,7 +189,7 @@ export function PayeeBank({c,changed,user}:any){
   Sel([]);M('');PM(`Marked ${r.count} payee(s) paid · ₹${Number(r.total).toLocaleString('en-IN')}.`);await load();changed&&changed()};
  const [pc,PC]=useState(c.pc_name||''),[pcMsg,PM]=useState('');
  const opts=usePayOptions(c.wage_type==='FE wages'?'FE WAGES':'REGULAR WAGES');
- return <Section title={canPay?'Bank payment details':'Workers’ pay'} sub={!canPay?'Hold a worker’s pay here when something is not clear. Accounts adds the bank details and pays.':c.status==='Approved'?'Choose an account for each person, then download the bank payment sheet.':'You can add these now or after approval. They never change the wages.'}
+ return <Section title={canPay?'Bank payment details':'Workers’ pay'} sub={!canPay?'Hold a worker’s pay here when something is not clear. Accounts adds the bank details and pays.':c.status==='Approved'?'Choose an account for each person, then download the bank payment sheet.':c.status==='Draft'?'Choose an account for each worker before you send the sheet for checking.':'The checkers see these accounts. They never change the wages.'}
   actions={<>{canPay&&c.status==='Approved'&&direct.length>0&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
   <ErrorText e={err}/>
   {canPay&&<div className="fields six">
@@ -196,7 +197,8 @@ export function PayeeBank({c,changed,user}:any){
    <div className="field"><span>&nbsp;</span><Busy cls="soft" label="Save PC name" disabled={pc===(c.pc_name||'')} run={async()=>{await api('wage-comparisons/'+c.id+'/pc-name',{pc_name:pc});PM('PC name saved.');changed&&changed()}}/></div>
    {c.status==='Approved'&&opts.fields}
   </div>}{pcMsg&&<Note>{pcMsg}</Note>}
-  {canPay&&missing>0&&<Note kind="warn">{missing} payee(s) have no bank details yet.</Note>}
+  {canPay&&missing>0&&<Note kind="warn">{missing===1?'1 worker has':`${missing} workers have`} no bank account yet.</Note>}
+  {!closed&&missing>0&&<div className="row gap"><Busy cls="soft" label="Use last time’s accounts" run={async()=>{const r=await api('wage-comparisons/'+c.id+'/last-accounts',{});M('');PM(`Filled ${r.filled}. Check the names below.`+(r.missing.length?` Still to choose: ${r.missing.join(', ')}.`:''));await load();changed&&changed()}}/><span className="muted small">Fills the account each worker had on their last sheet.</span></div>}
   {approved&&(list||[]).length>0&&<div className="paybar">
    <div className="paybar-sum"><b>{paidRows.length} of {direct.length} paid directly</b><small>₹{sumAmt(paidRows).toLocaleString('en-IN')} paid · ₹{sumAmt(direct.filter(p=>!p.payment)).toLocaleString('en-IN')} to pay</small></div>
    {payable.length>0&&<><L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
@@ -208,7 +210,7 @@ export function PayeeBank({c,changed,user}:any){
     {approved&&<td data-label="Tick when paid">{canPay&&!p.claim&&!p.payment&&p.beneficiary&&!p.hold_note&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
     <td data-label="Payee"><b>{p.name}</b>{p.holder&&p.holder!==p.name&&<small className="block muted">Paid to {p.holder}{p.relation?' ('+p.relation+')':''}</small>}</td>
     <td data-label="Worker / Team">{p.label}{p.hold_note&&<small className="fs-red"><b>On hold:</b> {p.hold_note}</small>}{['Submitted','Coordinator confirmed','Approved'].includes(c.status)&&!p.payment&&!p.claim&&(!p.hold_note||user?.role==='Signatory'||p.hold_by===user?.id)&&<button className="textbtn small block" onClick={()=>hold(p)}>{p.hold_note?'Release the hold':'Hold pay'}</button>}</td><td data-label="Amount" className="num">{inr(p.amount)}</td>
-    <td data-label="Bank details">{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
+    <td data-label="Bank details">{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} data-nobank={!noBank(p)||p.hold_note?undefined:''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
      <option value="">No bank details</option>{rank(p).map(b=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>}</td>
     <td>{!closed&&!p.payment&&<button className="soft small" onClick={()=>A(adding?.id===p.id?null:p)}><Plus size={13}/>New</button>}</td>
     {approved&&<td data-label="Payment">{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:p.hold_note?<span className="pill red">On hold</span>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>

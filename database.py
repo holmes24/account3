@@ -13,10 +13,10 @@ getcontext().prec = 100
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("FIELDLEDGER_DATA", BASE / "data")).resolve()
 FIELD_ROLES = {"FS","LS","LSS","Field staff","Contractor","Photographer","FE","Vendor"}
-# Office logins. Accounts makes the first check and pays; the Verifier makes the second check and finalises the
-# figures but never pays; the Signatory gives the final approval.
+# Office logins. Accounts is the junior team: entries, first check, payments. Verifier is the accountant: the second check,
+# with full access. PCS is the coordinator, for their own team only. Signatory is the project manager: the final approval.
 FINANCE = {"Accounts", "Verifier", "Signatory"}
-PAYERS = {"Accounts", "Signatory"}
+PAYERS = {"Accounts", "Verifier", "Signatory"}
 ROLES = FINANCE | {"PCS", "Auditor"} | FIELD_ROLES
 KINDS = {"Expenses", "Wages", "Fooding"}
 

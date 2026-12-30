@@ -25,7 +25,7 @@ export function FoodingRoster({s,user,onCreate}:any){
  const finance=FIN.includes(user?.role);
  return <>
   <section className="rosterIntro"><div className="rosterIntroIcon"><Utensils size={20}/></div><div><h2>Weekly fooding advance</h2><p>One roster covers Monday to Sunday. Meal claims inside regular expenses stay in the separate Expense meal claim tab.</p></div></section>
-  <section className="panel rosterPanel"><div className="panelhead"><div><h2>Roster register</h2><p className="muted">Prepare the meal plan, get the coordinator’s confirmation, then request signatory approval. Recording a payment is a separate step.</p></div></div>
+  <section className="panel rosterPanel"><div className="panelhead"><div><h2>Roster register</h2><p className="muted">Prepare the meal plan, get the coordinator’s confirmation, then request the project manager’s approval. Recording a payment is a separate step.</p></div></div>
    {error&&<p className="error" role="alert">{error}</p>}
    {loading?<p className="pad muted">Loading weekly rosters…</p>:records.length?<div className="tablewrap"><table><thead><tr><th>Worker</th><th>ULB · coordinator</th><th>Week</th><th>Meal total</th><th>Adjustment</th><th>Net to request</th><th>Status</th><th></th></tr></thead><tbody>{records.map(r=><tr key={r.id}><td><button className="recordBtn" onClick={()=>open(r.id)}>{r.worker_name}</button></td><td>{r.ulb}<small>{r.coordinator_name||'Coordinator not assigned'}</small></td><td>{shortDate(r.week_start)} – {shortDate(r.week_end)}</td><td>{money(r.gross)}</td><td>{Number(r.adjustment)?money(r.adjustment):'—'}</td><td><b>{money(r.payable)}</b></td><td>{badge(rosterStatus(r))}</td><td><button className="soft" onClick={()=>open(r.id)}>Review</button></td></tr>)}</tbody></table></div>:<Empty icon={CalendarDays} title="No weekly rosters yet" sub={finance?'Prepare a roster for one worker and one Monday–Sunday week. Use the approved meal rates and source.':'A weekly roster for your team will appear here after Accounts prepares it.'} action={finance?<button className="primary" onClick={onCreate}><Plus size={15}/>Prepare first roster</button>:null}/>}
   </section>
@@ -47,7 +47,7 @@ export function FoodingRoster({s,user,onCreate}:any){
      {['Draft','Pending coordinator review','Coordinator confirmed','On hold'].includes(selected.status)&&finance&&<button className="soft" onClick={()=>A('Reject')}>Reject</button>}
     </div>
     {selected.status==='Approved'&&<p className="rosterNotice">Approved for the weekly fooding advance. No payment has been recorded. Record the actual bank payment separately in Payments and include this week in its purpose/reference.</p>}
-    {selected.status==='Coordinator confirmed'&&<p className="muted">The coordinator has checked this roster. A Signatory must approve it before Accounts proceeds to payment.</p>}
+    {selected.status==='Coordinator confirmed'&&<p className="muted">The coordinator has checked this roster. The project manager must approve it before Accounts proceeds to payment.</p>}
     {error&&<p className="error" role="alert">{error}</p>}
    </div>
   </Modal>}
