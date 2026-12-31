@@ -3064,6 +3064,14 @@ class ProcessSheetDec2026(Base):
             with self.assertRaisesRegex(ValueError, "21/12 to 31/12"):
                 sheet_reader.read(photo.getvalue(), "2026-12-01", "2026-12-10")
 
+    def test_misread_dates_do_not_move_the_amounts_by_a_day(self):
+        from sheet_reader import _moved
+        self.assertEqual(_moved({1: [2, 4], 0: [5, 8]}), (0, False))  # As read once: two columns one day late, two right.
+        self.assertEqual(_moved({1: [2, 4]}), (0, False))
+        self.assertEqual(_moved({}), (0, False))
+        self.assertEqual(_moved({0: [5, 7], 3: [1]}), (0, True))
+        self.assertEqual(_moved({2: [0, 1, 2], 0: [5]}), (2, True))
+
     def test_real_handwriting_in_a_ruled_expense_sheet(self):
         """Words as the free reader gives them for photos of hand-filled sheets: 401- is 40/-, and remarks run across the columns."""
         import photo_reader as pr, table_sheets as ts

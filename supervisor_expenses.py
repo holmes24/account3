@@ -803,6 +803,7 @@ def awaited_bills(db, u, supervisor=0):
     return out
 
 
+FOOD = {"Fooding", "Breakfast", "Lunch", "Dinner"}
 PLAIN = {
     "Coordinator approval of the water can arrangement is required.": "Water can needs the PC's approval.",
     "Separate auto arrangement: needs senior authority permission.": "Separate auto: needs the senior's permission.",
@@ -827,10 +828,20 @@ def checks(db, s, trips_known=None):
     by_line, eligible, over, provisional = {}, Decimal(0), Decimal(0), False
     units = defaultdict(lambda: [Decimal(0), None, []])
     company, shared = Decimal(0), 0
-    food_days = {x["date"] for x in s["lines"] if {"Fooding","Breakfast","Lunch","Dinner"} & set(x["amounts"])}
+    food_days = {x["date"] for x in s["lines"] if FOOD & set(x["amounts"])}
+    weekly = []
+    if food_days:
+        from weekly_fooding import already_given
+        who = db.execute("SELECT name FROM fs_supervisor WHERE id=?", (s["supervisor"],)).fetchone()
+        weekly = already_given(db, who["name"]) if who else []
     for x in s["lines"]:
         d = x.get("details") or {}
         results = []
+        food = [c for c in x["amounts"] if c in FOOD]
+        for first, last, given, state in weekly if food else []:
+            if first <= x["date"] <= last:
+                results.append(dict(category=food[0], rule="Weekly fooding", claimed=x["amounts"][food[0]], eligible=None, over="0", explanation=[],
+                                    issues=[_plain(f"Weekly fooding of ₹{_inr(Decimal(given))} for {first} to {last} is also on the fooding list ({state.lower()}). Check that fooding is not paid twice.")]))
         trips = shared_trips(db, s, x, trips_known)
         if trips:
             shared += 1

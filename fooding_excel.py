@@ -209,7 +209,7 @@ def read_list(raw):
         if not name:
             continue
         x = dict(row=r, name=name, unit=text(r, col["unit"]), ulb=text(r, col["ulb"]), pcs_name=" ".join(text(r, col["pcs"]).split()),
-                 hold="hold" in text(r, col["hold"]).casefold(), details=text(r, col["details"]), problems=[], warnings=[])
+                 hold="hold" in text(r, col["hold"]).casefold(), approved=text(r, col["hold"]).casefold().startswith("approve"), details=text(r, col["details"]), problems=[], warnings=[])
         first = col["breakfast"][0]
         for m in MEALS:
             day_col, rate_col, amount_col = col[m]
@@ -301,6 +301,9 @@ def upload(db, u, raw, week_start="", commit=False):
             x["problems"].append("The deduction is more than the week's fooding")
         if any(x[m + "_days"] and not dec(x[m]) for m in MEALS):
             x["warnings"].append("A meal has days but no rate, so it counts as ₹0")
+        x["unpaid"] = bool(x["approved"] and not gross)
+        if x["unpaid"]:
+            x["warnings"].insert(0, "Marked Approve, but no days are filled in, so this person gets ₹0. Fill in the days in the Excel file and upload it again")
         x.update(person="On the list" if s else "New", coordinator=pcs["name"] if pcs else x["pcs_name"], gross=fmt(gross), per_day=fmt(per_day),
                  payable=fmt(max(gross - dec(x["cut"]), Decimal(0))), result="Not used" if x["problems"] else "No days" if not gross else "Hold" if x["hold"] else "Ready")
         if x["result"] in {"Ready", "Hold"}:
@@ -312,7 +315,8 @@ def upload(db, u, raw, week_start="", commit=False):
         require(saved, "No row on this list can be saved.")
         audit(db, u["id"], "Uploaded fooding list", "fooding_week", None, f"{span(start, end)}: {people(saved)} saved as draft")
     counts = {k: sum(x["result"] == k for x in found) for k in ("Ready", "Hold", "No days", "Not used")}
-    return dict(week_start=start, week_end=end, date_in_file=in_file, rows=found, save=saved, total=fmt(total), counts=counts, mismatches=sum(x["mismatch"] for x in found))
+    return dict(week_start=start, week_end=end, date_in_file=in_file, rows=found, save=saved, total=fmt(total), counts=counts, mismatches=sum(x["mismatch"] for x in found),
+                unpaid=[x["name"] for x in found if x["unpaid"]])
 
 
 def _save_row(db, u, x, s, pcs, item, start, end):

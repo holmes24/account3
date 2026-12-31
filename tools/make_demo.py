@@ -1,8 +1,10 @@
 """Make the demo workspace: made-up people, sheets and payments dated around today.
 
     python tools/make_demo.py          (or double-click "Reset demo.cmd")
+    python tools/make_demo.py show     (for presenting; "Start presentation demo.cmd" makes it fresh each time)
 
-It writes only to outputs/Demo data and outputs/Demo files. The real data folder is never opened.
+It writes only to its own data and files folder under outputs. Nothing is taken from the real data folder, except that
+the presentation demo gets a copy of its Scanify key, so that live plate counts can be shown. Scanify is only read.
 """
 import io
 import os
@@ -14,7 +16,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 RED = sys.argv[1:] == ["red"]  # the optional red design has its own demo data
-NAME, SITE = ("Red design demo", "http://127.0.0.1:8787") if RED else ("Demo", "http://localhost:8785")
+SHOW = sys.argv[1:] == ["show"]  # for presenting to others: every step can be done without typing accounts
+NAME, SITE = ("Red design demo", "http://127.0.0.1:8787") if RED else ("Presentation demo", "http://127.0.0.1:8788") if SHOW else ("Demo", "http://localhost:8785")
+START = "Start red design demo.cmd" if RED else "Start presentation demo.cmd" if SHOW else "Start demo.cmd"
+RESET = "Start presentation demo.cmd" if SHOW else "Reset demo.cmd"
 DATA, FILES = HERE / "outputs" / f"{NAME} data", HERE / "outputs" / f"{NAME} files"
 MARK = "Made by Reset demo.txt"
 if DATA.exists():
@@ -24,7 +29,7 @@ if DATA.exists():
     shutil.rmtree(DATA)
 DATA.mkdir(parents=True)
 FILES.mkdir(parents=True, exist_ok=True)
-(DATA / MARK).write_text("Made-up demo records. Reset demo.cmd deletes and remakes this folder.\n", encoding="utf-8")
+(DATA / MARK).write_text(f"Made-up demo records. {RESET} deletes and remakes this folder.\n", encoding="utf-8")
 os.environ["FIELDLEDGER_DATA"] = str(DATA)
 os.environ["FIELDLEDGER_DEMO"] = "1"
 os.environ.pop("SCANIFY_TOKEN", None)
@@ -113,7 +118,7 @@ with TestClient(app) as sig:
     person(name="Leena Vaidya", role="Verifier", ulb="", login="verifier", password=PASSWORD)
     crew = {n: person(name=n, role="FS", pcs=pcs, ulb=CITY) for n in ("Vikas More", "Sunita Jadhav", "Kiran Shinde", "Meena Pawar")}
     acct, pc, ver = login("accounts"), login("pc"), login("verifier")
-    for pid in ok(sig.post("/api/policies", json=dict(load_reference=True)))["ids"]:
+    for pid in ok(acct.post("/api/policies", json=dict(load_reference=True)))["ids"]:
         ok(sig.post(f"/api/policies/{pid}", json=dict(decision="Confirm", effective_from="2026-01-01", note="Demo: limits from the office charts")))
     account = iter(range(900000000101, 900000000200))
 
@@ -182,6 +187,9 @@ with TestClient(app) as sig:
     wage_step(acct, waiting, "Submit")
     confirmed = wages(CITY, -2, [team("Team 1", (690, 52, 30, 3, 6), (688, 52, 30, 3, 6), ["Vikas More", "Sunita Jadhav"])], True)
     wage_step(acct, confirmed, "Submit"); checked("wage", confirmed)
+    if SHOW:  # ready to be paid: accounts filled from the earlier sheet, approved
+        ok(acct.post(f"/api/wage-comparisons/{confirmed}/last-accounts", json={}))
+        wage_step(sig, confirmed, "Approve", "Counts checked")
     wages(CITY, -1, [team("Team 2", (640, 58, 25, 2, 2), (642, 58, 25, 2, 2), ["Kiran Shinde", "Meena Pawar"], "7.50")])
 
     # Supervisor expense sheets.
@@ -201,9 +209,28 @@ with TestClient(app) as sig:
     def expense_step(client, sid, action, note=""):
         ok(client.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action=action, version=sheet(sid)["version"], note=note, bank_note="Bank account comes later")))
 
-    expense("Sagar Bhosale", CITY, [current(0, "Petrol", 106, "Office to ward 4 and back", km="50", tracko_km="42"), current(1, "Auto", 150, "Bus stand to site office", km="3"),
+    sagar = expense("Sagar Bhosale", CITY, [current(0, "Petrol", 106, "Office to ward 4 and back", km="50", tracko_km="42"), current(1, "Auto", 150, "Bus stand to site office", km="3"),
                                     current(1, "Xerox", 95, "Copies of field sheets"), current(2, "Courier", 220, "Books sent to head office")], now_start, now_end)
     prakash = expense("Prakash Gaikwad", CITY, [current(0, "Xerox", 340, "Xerox of field sheets"), current(1, "Courier", 180, "Courier to head office"), current(2, "Stationery", 260, "Registers and pens")], now_start, now_end)
+    if SHOW:
+        ok(acct.post(f"/api/supervisor-expenses/{sagar}/bank", json=dict(beneficiary=bank("Sagar Bhosale"))))
+        # Got the weekly fooding advance last week, and claims fooding again for one of those days.
+        again = MONDAY - timedelta(days=5)
+        first = again.replace(day=1 if again.day < 11 else 11 if again.day < 21 else 21)
+        last = first.replace(day=first.day + 9) if first.day < 21 else (first + timedelta(days=15)).replace(day=1) - timedelta(days=1)
+        expense("Kavita Salunkhe", CITY, [dict(date=iso(again), description="Copies of forms", amounts={"Xerox": "90"}), dict(date=iso(again), description="Food at site", amounts={"Fooding": "210"})], first, last)
+    if SHOW:  # Sagar's own sheet: one amount is different and one bill is not in our record
+        book = Workbook()
+        s = book.active
+        s.append(["Name : Sagar Bhosale", None, f"ULB : {CITY}"])
+        s.append([f"Period : {now_start:%d/%m/%Y} to {now_end:%d/%m/%Y}"])
+        s.append(["Date", "Petrol", "Auto", "Xerox", "Courier", "Stationery"])
+        at = lambda n: min(now_start + timedelta(days=n), TODAY)
+        for row in ([at(0), 106], [at(1), None, 150, 95], [at(2), None, None, None, 240, 60]):
+            s.append([row[0].strftime("%d/%m/%Y"), *row[1:]])
+        for c in "ABCDEF":
+            s.column_dimensions[c].width = 22 if c == "A" else 14
+        book.save(FILES / "Supervisor sheet (Sagar Bhosale).xlsx")
     owner = sheet(prakash)["supervisor"]
     ok(acct.post(f"/api/supervisor-links/{owner}", json=dict(action="create")))
     neha = expense("Neha Kulkarni", TOWN, [line(1, "Stationery", 420, "Registers"), line(6, "Xerox", 150, "Copies")])
@@ -221,7 +248,7 @@ with TestClient(app) as sig:
         asked = ok(client.post("/api/advance-requests", json=dict(supervisor=team_ids[name], amount=str(amount), needed_on=iso(TODAY + timedelta(days=n + 1)), purpose=purpose)))["id"]
         checked("advance", asked, min(n, 2))
         if n == 3:
-            version = ok(sig.get(f"/api/advance-requests/{asked}"))["version"]
+            version = ok(acct.get(f"/api/advance-requests/{asked}"))["version"]
             ok(sig.post(f"/api/advance-requests/{asked}/action", json=dict(action="approve", version=version)))
 
     # The hand-filled sheet for this supervisor has one bill we do not have and one amount that differs.
@@ -232,9 +259,17 @@ with TestClient(app) as sig:
     photo.draw(photo.SAMPLE, iso(start), name="Mahesh Sawant", place=TOWN).save(FILES / "Hand-filled expense sheet (Mahesh Sawant).jpg", quality=88)
     (FILES / "Xerox bill sample.jpg").write_bytes(bill("Demo Xerox Centre", [f"Date: {TODAY:%d/%m/%Y}", "Bill no: D-118", "Xerox copies 48 x 2.50", "Total: Rs. 120.00"]))
 
+if SHOW:
+    key = HERE / "data" / "secrets" / "scanify_token"
+    if key.is_file() and key.stat().st_size:
+        (DATA / "secrets").mkdir(exist_ok=True)
+        shutil.copyfile(key, DATA / "secrets" / "scanify_token")
+        # The list of ULBs is fetched when the demo starts. Without internet the rest of the demo still works.
+        ok(login("accounts").post("/api/scanify/jobs", json=dict(kind="ulbs")))
+
 (FILES / "Demo logins.txt").write_text(f"""FieldLedger demo (made-up names and figures)
 
-Open:  {SITE}   (double-click "{'Start red design demo.cmd' if RED else 'Start demo.cmd'}" first)
+Open:  {SITE}   (double-click "{START}" first)
 
 Junior accounts (first check):     accounts   or   accounts2
 Accountant (second check):         verifier
@@ -242,6 +277,6 @@ Coordinator (own team's sheets):   pc
 Project manager (final approval):  signatory
 Password for all of them: {PASSWORD}
 
-A new password is made each time "Reset demo.cmd" is run.
+A new password is made each time "{RESET}" is run.
 """, encoding="utf-8")
 print("Demo ready. Logins are in", FILES / "Demo logins.txt")

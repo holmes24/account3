@@ -182,6 +182,17 @@ def _in_boxes(words, middle, left, step, height):
     return out
 
 
+def _moved(offsets):
+    """(days the first column is after the first date, clear). offsets: {days: columns whose date was read that way}.
+    A few misread dates must never move every amount by a day: it takes three, and more than for any other answer."""
+    votes = sorted(((len(c), k == 0, k) for k, c in offsets.items()), reverse=True)
+    if not votes:
+        return 0, False
+    n, _, shift = votes[0]
+    clear = n > (votes[1][0] if len(votes) > 1 else 0) and n >= (3 if shift else 2)
+    return (shift, True) if clear else (0, False)
+
+
 def _figure(text):
     text = text.strip().replace(" ", "").replace(",", "")
     text = re.sub(r"[/\-=.]+$", "", text)
@@ -266,9 +277,7 @@ def read(raw, start, end):
             if m and d.day == int(m[0]):
                 offsets.setdefault((d - first).days - c, []).append(c)
     # The columns are normally one day each. Where that cannot be read, the first column is the first date.
-    shift = max(offsets, key=lambda k: len(offsets[k]), default=0)
-    certain = len(offsets.get(shift, [])) >= 2
-    shift = shift if certain else 0
+    shift, certain = _moved(offsets)
     day_of = {c: (first + timedelta(days=c + shift)).isoformat() for c in range(columns) if 0 <= c + shift <= (last - first).days}
 
     value = {k: _figure(v) for k, v in seen.items() if k[0] != DATE_ROW}

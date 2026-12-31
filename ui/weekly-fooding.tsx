@@ -61,7 +61,9 @@ export function WeeklyList({user,week,setWeek}:any){
  const done=async(text:string)=>{B(null);T([]);M(text);await load()};
  const FILTERS=['Everyone',...['Draft','With coordinator','Coordinator approved','Approved for payment','Paid','Nothing to pay'].filter(s=>d?.counts?.[s]),...(items.some(isHeld)?['On hold']:[]),...(d?.counts?.Cancelled?['Cancelled']:[])];
  const shown=items.filter(r=>show==='Everyone'||(show==='On hold'?isHeld(r):r.status===show));
- const all=shown.length>0&&shown.every(r=>ticked.includes(r.id));
+ // "Tick all" takes the people the next step is for, so one held person does not hide the button for the others.
+ const next=[...acts.filter(a=>a.cls==='primary').map(a=>shown.filter(a.ok)),isPayer(user)?shown.filter(r=>r.status==='Approved for payment'&&r.bank_ok):[]].find(g=>g.length)||shown;
+ const all=next.length>0&&next.every(r=>ticked.includes(r.id));
  const canTick=finance||coordinator;
  const toPay=items.filter(r=>r.status==='Approved for payment');
  const cols:any[]=[
@@ -94,8 +96,9 @@ export function WeeklyList({user,week,setWeek}:any){
    {msg&&<p className="wb-note" role="status">{msg}</p>}
    {d&&items.length>0&&<div className="kpis wf-kpis"><div className="kpi"><small>Payable this week</small><b>{inr(d.totals.payable)}</b></div><div className="kpi"><small>Approved, still to pay</small><b>{inr(d.totals.to_pay)}</b></div><div className="kpi"><small>Paid</small><b>{inr(d.totals.paid)}</b></div><div className="kpi"><small>On hold (not counted)</small><b>{inr(d.totals.held)}</b></div></div>}
    {canTick&&items.length>0&&<div className="wf-bar" role="group" aria-label="What to do with the ticked people">
-    <label className="wf-all"><input type="checkbox" checked={all} onChange={e=>{Ask(null);T(e.target.checked?shown.map(r=>r.id):[])}}/> Tick all shown</label>
+    <label className="wf-all"><input type="checkbox" checked={all} onChange={e=>{Ask(null);T(e.target.checked?next.map(r=>r.id):[])}}/> Tick all shown</label>
     <b>{chosen.length?`${people(chosen.length)} ticked, ${inr(sum(chosen.map(r=>r.payable)))}`:'Tick people to approve, hold or pay them'}</b>
+    {all&&next.length<shown.length&&<small className="muted">{people(shown.length-next.length)} not ticked: on hold or at another step.</small>}
     {possible.map(a=>a.need?<button key={a.action} className={(a.cls||'soft')+' small'} onClick={()=>{Ask(a);N('')}}>{a.label}</button>:<Busy key={a.action+chosen.length} cls={(a.cls||'soft')+' small'} label={a.label} run={()=>run(a)}/>)}
     {payable&&<button className="primary small" onClick={()=>B({type:'pay'})}>Record payment</button>}
     {chosen.length>0&&!possible.length&&!payable&&<small className="muted">The ticked people are at different steps. Tick people with the same status.</small>}
@@ -176,6 +179,7 @@ function UploadList({week,close,saved}:any){
    {start&&<L label="Week starting (Monday)"><input type="date" value={start} onChange={x=>{St(x.target.value);if(file&&x.target.value)read(file,x.target.value)}}/></L>}</div>
   {busy&&<p role="status">Reading the list…</p>}<ErrorText e={e}/>
   {d&&<><Note kind={d.mismatches?'warn':'info'}>Week {weekLabel(d.week_start)}: {people(d.counts.Ready)} ready, {inr(d.total)} payable.{d.counts.Hold?` ${people(d.counts.Hold)} on hold.`:''}{d.counts['No days']?` ${d.counts['No days']} with no days: not saved.`:''}{d.counts['Not used']?` ${d.counts['Not used']} not used: see the reason.`:''}{d.mismatches?` In ${d.mismatches} row${d.mismatches===1?'':'s'} the meal rates do not add up to the daily rate in the remark.`:''}</Note>
+   {d.unpaid.length>0&&<Note kind="warn"><b>Marked Approve but no days filled in:</b> {d.unpaid.join(', ')}. They will get ₹0. If they should be paid, fill in their days in the Excel file and choose it again.</Note>}
    <DataTable search={d.rows.length>12} rows={d.rows.map((x:any)=>({...x,id:x.row}))} cols={[{key:'row',label:'Row',num:true},{key:'name',label:'Name',render:(x:any)=><><b>{x.name}</b><small>{x.ulb}</small></>},{key:'person',label:'Staff list'},{key:'coordinator',label:'Coordinator'},
     {key:'days',label:'Days × rate',render:(x:any)=><span className="wf-meals">{MEALS.filter(([k])=>Number(x[k])||x[k+'_days']).map(([k,label])=><span key={k}><i>{label}</i> {x[k+'_days']} × {inr(x[k])}</span>)}</span>},{key:'gross',label:'Week total',money:true},{key:'cut',label:'Less',render:(x:any)=>Number(x.cut)?'− '+inr(x.cut):'—',num:true},{key:'payable',label:'Payable',money:true},
     {key:'result',label:'Result',render:(x:any)=><><span className={'pill '+TONES[x.result]}>{x.result}</span>{[...x.problems,...x.warnings].map((w:string)=><small key={w} className={x.problems.includes(w)?'fs-red':'warn'}>{w}</small>)}</>}]}/>

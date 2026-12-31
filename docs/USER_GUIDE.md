@@ -85,6 +85,8 @@ When a sheet has lines to check, they are listed in the yellow box at the top of
 
 Double-click **Start demo.cmd** and open http://localhost:8785. Logins are in `outputs\Demo files\Demo logins.txt`. **Reset demo.cmd** makes the demo data again with dates around today. The demo never opens your real data, and every page shows a yellow **Demo data** label.
 
+To show FieldLedger to others, double-click **Start presentation demo.cmd**. It makes fresh made-up data each time, opens http://localhost:8788 and the logins, and leaves the other demo alone. Files to upload are in `outputs\Presentation demo files`. To start over, close the black window and double-click again.
+
 ## Supervisor links (sheets, bills and QRs from the phone)
 
 1. **Expenses → Supervisors → Supervisor links → Make link**, then **Copy link** and send it to that supervisor only. No login is needed: the link is the key. **Make new link** stops the old one at once.

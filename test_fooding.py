@@ -243,6 +243,8 @@ class WeeklyFooding(Base):
         self.assertEqual([rows[r]["result"] for r in range(4, 10)], ["Ready", "Ready", "Hold", "No days", "Ready", "Not used"])
         self.assertEqual((rows[4]["person"], rows[4]["payable"], rows[5]["payable"], rows[8]["payable"]), ("On the list", "1750", "1000", "650"))
         self.assertEqual(seen["mismatches"], 2)
+        self.assertEqual(seen["unpaid"], ["Nodays Person"])
+        self.assertIn("Marked Approve, but no days", rows[7]["warnings"][0])
         self.assertTrue(any("read as Coordinator One" in w for w in rows[5]["warnings"]))
         self.assertFalse(self.week(NEXT), "looking at a list saves nothing")
         self.ok(send(self.acct, commit="true"))
@@ -293,6 +295,25 @@ class EndOfCycleSheets(Base):
         sheet = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(new_supervisor=dict(name=name, pc_name="Link PC", ulb="Test Nagar"), period_start=self.START, period_end=self.END,
                                                                          lines=[dict(date=d, description="", amounts={c: v}) for d, c, v in lines])))["id"]
         return sheet, self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))["supervisor"]
+
+    def test_fooding_claimed_on_top_of_the_weekly_advance(self):
+        who, day_ = "Twice Fed", THIS
+        self.ok(self.acct.post("/api/weekly-fooding/staff", json=dict(name=who, ulb="Test Nagar", unit="T", pcs=self.pcs["Coordinator One"], breakfast="50", lunch="100", dinner="100")))
+        self.ok(self.acct.post("/api/weekly-fooding/prepare", json=dict(week_start=THIS)))
+        after = (date.fromisoformat(THIS) + timedelta(days=7)).isoformat()
+        sheet = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(new_supervisor=dict(name="twice  fed", pc_name="Link PC", ulb="Test Nagar"), period_start=day_, period_end=after,
+                                                                         lines=[dict(date=d, description="", amounts={c: "250"}) for d, c in ((day_, "Fooding"), (day_, "Xerox"), (after, "Fooding"))])))["id"]
+        def warned():
+            s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))
+            return [(x["date"], c) for x in s["lines"] for c in x["amounts"] if any("paid twice" in i for r in s["checks"]["lines"][str(x["id"])] for i in r["issues"] if r["category"] == c)]
+        self.assertEqual(warned(), [], "a draft list has not been agreed by anyone")
+        item = next(x for x in self.ok(self.acct.get("/api/weekly-fooding?week_start=" + THIS))["items"] if x["name"] == who)
+        act = lambda action, note="": self.ok(self.acct.post("/api/weekly-fooding/action", json=dict(action=action, note=note, items=[dict(id=item["id"], version=next(
+            x["version"] for x in self.ok(self.acct.get("/api/weekly-fooding?week_start=" + THIS))["items"] if x["id"] == item["id"]))])))
+        act("Send")
+        self.assertEqual(warned(), [(day_, "Fooding")], "only the fooding line inside that week")
+        act("Cancel", "Went home")
+        self.assertEqual(warned(), [])
 
     def test_link_opens_with_what_accounts_have(self):
         sheet, sup = self.make("Filled Link", [("2026-11-02", "Xerox", "120"), ("2026-11-03", "Courier", "80")])

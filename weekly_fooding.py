@@ -534,6 +534,12 @@ def week(db, u, start=""):
                 this_week=this_week())
 
 
+def already_given(db, name):
+    """Weeks for which this person is on an agreed or paid weekly fooding list: [(start, end, amount, status)]. Matched by name, so it only ever raises a question."""
+    return [(x["week_start"], x["week_end"], x["payable"], status(x)) for x in rows(db, ITEM_SQL + " WHERE i.stage!='Draft' AND i.cancelled=0")
+            if key(x["name"]) == key(name) and dec(x["payable"]) > 0]
+
+
 def summary(db, u):
     """What is waiting in weekly fooding, one line per week: for Home, Approvals and Payments."""
     if u["role"] not in FINANCE | {"Auditor", "PCS"}:
