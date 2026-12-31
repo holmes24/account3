@@ -322,8 +322,8 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
     ws.append(["BACK-DATED PLATES - BANK PAYMENT SHEET"])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([(ulb + " - " if ulb else "") + f"{len(items)} approved entr{'y' if len(items) == 1 else 'ies'} not paid yet"])
-    ws.append(["Work details on the left, bank details on the right. After paying, fill PAID ON (yellow), "
-               "then upload this file in Wages > Back-dated plates to mark the rows paid. Do not change ENTRY ID."])
+    ws.append(["Work details on the left, bank details on the right. "
+               "After paying, tick these workers in Wages > Pay wages and press Mark paid."])
     ws.append([])
     ws.append(BANK_HEAD)
     top = ws.max_row
@@ -447,13 +447,14 @@ def import_sheet(db, u, document, default_paid_on="", default_paid_from="", comm
 
 # ---------------------------------------------------------------- back-dated plates inside the other wage views
 
-def wage_sheet_group(db, u, start, end, unpaid_only=True):
+def wage_sheet_group(db, u, start="", end="", unpaid_only=True, only=None):
     """Back-dated entries for the weekly wage bank sheet, as one group of rows in the wage sheet's own layout.
-    Not paid yet: every approved entry added up to the end date. With paid rows: also those paid, added in the dates."""
+    Not paid yet: every approved entry added up to the end date. With paid rows: also those paid, added in the dates.
+    only: exactly these entry numbers instead."""
     from bank_details import _num
     sql = ("SELECT id FROM backdated_plates WHERE (status='Approved' AND added_on<=?)"
            + ("" if unpaid_only else " OR (status='Paid' AND added_on>=? AND added_on<=?)") + " ORDER BY ulb,worker,id")
-    ids = {r["id"] for r in rows(db, sql, [end] if unpaid_only else [end, start, end])}
+    ids = set(only) if only is not None else {r["id"] for r in rows(db, sql, [end] if unpaid_only else [end, start, end])}
     items = [r for r in backdated(db, u)["items"] if r["id"] in ids]
     out = []
     for r in items:

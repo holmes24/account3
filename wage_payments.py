@@ -86,11 +86,18 @@ def mark_paid(db, u, p, source="Manual"):
     paid_from = clean(p.get("paid_from"), 60)
     note = clean(p.get("note"), 500)
     batch = secrets.token_hex(8)
-    seen, done = set(), []
+    done, late_total = [], Decimal(0)
+    _, late = _split([item.get("payee") for item in items])
+    import wage_registers as wr
+    for bid in late:  # back-dated plates are ticked in the same list
+        row = wr.check_row(db, {"ENTRY ID": f"BP-{bid}", "PAID ON": paid_on}, default_paid_from=paid_from)
+        require(not row["reason"], f"{row['worker']}: {row['reason']}")
+        wr.pay_row(db, u, row, source)
+        late_total += Decimal(row["amount"])
     for item in items:
+        if str(item.get("payee")).strip().upper().startswith("BP-"):
+            continue
         pid = int(item.get("payee"))
-        require(pid not in seen, "A payee is listed twice.")
-        seen.add(pid)
         y = _payee(db, pid)
         who = y["name"]
         require(y["status"] == "Approved", f"{who}: the wage sheet WC-{y['comparison']:05d} is not approved.")
@@ -109,7 +116,7 @@ def mark_paid(db, u, p, source="Manual"):
               f"{who} Rs.{y['amount']} paid {paid_on}" + (f" UTR {utr}" if utr else "") + f" to {y['holder']} ····{(y['account_no'] or '')[-4:]}" + (f" from {paid_from}" if paid_from else ""))
         done.append(wid)
     total = sum(Decimal(one(db, "SELECT amount FROM wage_payment WHERE id=?", (w,))["amount"]) for w in done)
-    return dict(ids=done, count=len(done), total=str(total))
+    return dict(ids=done, count=len(done) + len(late), total=str(total + late_total))
 
 
 def hold(db, u, pid, p):
@@ -209,34 +216,87 @@ def status_counts(db, u):
 
 
 def xlsx(db, u, **filters):
-    from io import BytesIO
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    data = listing(db, u, with_backdated=True, **filters)
-    safe = lambda v: "'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@")) else v
-    book = Workbook()
-    sheet = book.active
-    sheet.title = "Paid wages"
-    head = ["Paid on", "Working staff", "Team / worker", "Account holder", "Account number", "IFSC", "Bank", "Amount",
-            "Paid from", "ULB", "PC name", "Wage type", "Work period", "Wage sheet", "Recorded by"]
-    sheet.append(head)
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
-        cell.fill = PatternFill("solid", fgColor="DDEBF7")
-    for x in data["items"]:
-        sheet.append([x["paid_on"], safe(x["payee_name"]), safe(x["team"]), safe(x["holder"]), x["account_no"], x["ifsc"], safe(x["bank"]),
-                      float(Decimal(x["amount"])), safe(x["paid_from"]), safe(x["ulb"]), safe(x["pc_name"]), x["wage_type"],
-                      f"{x['period_from']} to {x['period_to']}", f"WC-{x['comparison']:05d}" if x["comparison"] else x["ref"], safe(x["author_name"] or "")])
-        sheet.cell(sheet.max_row, 5).number_format = "@"
-    sheet.append(["Total", "", "", "", "", "", "", float(Decimal(data["total"]))])
-    for cell in sheet[sheet.max_row]:
-        cell.font = Font(bold=True)
-    for i, w in enumerate([11, 24, 26, 24, 20, 13, 24, 11, 14, 22, 16, 13, 24, 11, 16], 1):
-        sheet.column_dimensions[get_column_letter(i)].width = w
-    out = BytesIO()
-    book.save(out)
-    return out.getvalue()
+    """The paid list in the same layout as the bank payment sheet, one row per payment, with PAID ON filled in."""
+    import bank_details as bd
+    import wage_registers as wr
+    found = listing(db, u, with_backdated=True, **filters)["items"]
+    paid, late, order = {}, {}, {}
+    for x in found:  # newest payment first; the workers of one wage sheet stay together
+        order.setdefault(x["paid_on"], {}).setdefault(x["comparison"] or 0, []).append(x)
+    for cid in dict.fromkeys(x["comparison"] for x in found if x["comparison"]):
+        paid[cid] = bd._sheet_rows(db, u, cid, everyone=True)
+    if any(x.get("backdated") for x in found):
+        head, items = wr.wage_sheet_group(db, u, only=[x["backdated"] for x in found if x.get("backdated")])
+        late = {r["payee"]: r for r in items}
+    groups = []
+    for sheets in order.values():
+        for cid, payments in sheets.items():
+            if cid:
+                by = {x["payee"]: x for x in payments}
+                c, items = paid[cid]
+                # The account and the bank are those of the payment itself, even if the worker's account was changed later.
+                groups.append((c, [dict(r, amount=bd._num(by[r["payee"]]["amount"]), holder=by[r["payee"]]["holder"], account=by[r["payee"]]["account_no"],
+                                        ifsc=by[r["payee"]]["ifsc"], bank=by[r["payee"]]["bank"], paid=True, missing=False,
+                                        paid_on=by[r["payee"]]["paid_on"], paid_from_actual=by[r["payee"]]["paid_from"])
+                                   for r in bd.only(items, by)]))
+            else:
+                groups.append((head, [late[x["ref"]] for x in payments]))
+    start, end = filters.get("start"), filters.get("end")
+    when = f"Paid {_ddmm(day(start))} to {_ddmm(day(end))} - " if start and end else f"Paid from {_ddmm(day(start))} - " if start else f"Paid up to {_ddmm(day(end))} - " if end else ""
+    return bd._write(f"{(filters.get('wage_type') or 'Wages').upper()} - BANK PAYMENT SHEET", f"{when}{len(found)} payment{'' if len(found) == 1 else 's'}", groups, "",
+                     (filters.get("wage_type") or "WAGES").upper(), "Work details on the left, bank details on the right. These payments are already marked paid.")[0]
+
+
+def due(db, u):
+    """Every worker still to be paid from an approved wage sheet, and approved back-dated plates."""
+    payer(u)
+    found = rows(db, "SELECT y.id,y.name,y.amount,y.hold_note,l.label team,c.id sheet,c.ulb,c.wage_type,c.period_from,c.period_to,c.pc_name,"
+                     "b.name holder,b.bank,b.account_no FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line "
+                     "JOIN wage_comparison c ON c.id=l.comparison LEFT JOIN beneficiary b ON b.id=y.beneficiary "
+                     "WHERE c.status='Approved' AND y.claim IS NULL AND NOT EXISTS(SELECT 1 FROM wage_payment w WHERE w.payee=y.id AND w.reversed IS NULL) "
+                     "ORDER BY c.period_to DESC,c.ulb,c.id,l.position,y.position")
+    late = rows(db, "SELECT b.id,b.worker name,b.amount,b.ulb,b.work_from,b.work_to,b.added_on,k.name holder,k.bank,k.account_no "
+                    "FROM backdated_plates b LEFT JOIN beneficiary k ON k.id=b.beneficiary WHERE b.status='Approved' ORDER BY b.ulb,b.worker,b.id")
+    show = lambda r, **more: dict(name=r["name"], amount=r["amount"], ulb=r["ulb"], holder=r["holder"] or "", bank=r["bank"] or "",
+                                  last4=(r["account_no"] or "")[-4:], ready=bool(r["account_no"]), **more)
+    items = [show(r, id=str(r["id"]), sheet=r["sheet"], team=r["team"], wage_type=r["wage_type"], pc=r["pc_name"] or "", period_from=r["period_from"],
+                  period_to=r["period_to"], start=r["period_from"], end=r["period_to"]) for r in found if not r["hold_note"]]
+    items += [show(r, id=f"BP-{r['id']}", sheet=None, team="", wage_type="Back-dated plates", pc="", period_from=r["work_from"], period_to=r["work_to"],
+                   start=r["added_on"], end=r["added_on"]) for r in late]
+    waiting = one(db, "SELECT count(*) n FROM wage_comparison WHERE status IN ('Submitted','Coordinator confirmed')")["n"]
+    return dict(items=items, held=sum(bool(r["hold_note"]) for r in found), waiting=waiting)
+
+
+def chosen_sheet(db, u, payees, paid_from=""):
+    """The bank payment sheet for the ticked workers only. Not a payment record."""
+    import bank_details as bd
+    import wage_registers as wr
+    payer(u)
+    chosen, late = _split(payees)
+    require(0 < len(chosen) + len(late) <= 2000, "Tick the workers to pay first.")
+    waiting = {x["id"]: x for x in due(db, u)["items"]}
+    gone = [k for k in [str(x) for x in chosen] + [f"BP-{x}" for x in late] if k not in waiting]
+    require(not gone, "Some of the ticked workers can no longer be paid. Press Refresh and tick again.")
+    groups = []
+    for cid in dict.fromkeys(waiting[str(x)]["sheet"] for x in chosen):
+        c, items = bd._sheet_rows(db, u, cid)
+        groups.append((c, bd.only(items, set(chosen))))
+        audit(db, u["id"], "Downloaded bank payment sheet", "wage_comparison", cid, f"{len(groups[-1][1])} ticked workers")
+    if late:
+        groups.append(wr.wage_sheet_group(db, u, only=late))
+    n = len(chosen) + len(late)
+    return bd._write("WAGES - BANK PAYMENT SHEET", f"{n} worker{'' if n == 1 else 's'} to pay", groups, clean(paid_from, 60), "WAGES")[0]
+
+
+def _split(payees):
+    """Ids of wage-sheet workers and of back-dated entries (BP-12), as numbers."""
+    chosen, late = [], []
+    for value in payees:
+        m = re.fullmatch(r"(BP-)?(\d{1,12})", str(value).strip().upper())
+        require(m, "Select the payees to mark as paid.")
+        (late if m[1] else chosen).append(int(m[2]))
+    require(len(set(chosen)) == len(chosen) and len(set(late)) == len(late), "A payee is listed twice.")
+    return chosen, late
 
 
 # ---------------------------------------------------------------------------

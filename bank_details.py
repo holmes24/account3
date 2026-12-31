@@ -384,7 +384,21 @@ def merged(*parts):
     return " - ".join(" ".join(str(p).split()) for p in parts if p and str(p).strip()).upper()
 
 
-def _write(title, subtitle, groups, paid_from, remark):
+def only(items, keep):
+    """The chosen rows of one wage sheet. The first row kept of each team carries the team's plate counts."""
+    out, seen, counts = [], set(), {}
+    for r in items:
+        if r["first"]:
+            counts[r["line_id"]] = {k: r[k] for k in ("hm", "sl", "d", "plates")}
+    for r in items:
+        if r["payee"] in keep:
+            first = r["line_id"] not in seen
+            seen.add(r["line_id"])
+            out.append(dict(r, first=first, **(counts[r["line_id"]] if first else dict(hm=None, sl=None, d=None, plates=0))))
+    return out
+
+
+def _write(title, subtitle, groups, paid_from, remark, note=""):
     """groups: list of (comparison, rows). Work details sit left, bank details right, one row per payee."""
     from decimal import Decimal
     from io import BytesIO
@@ -398,8 +412,8 @@ def _write(title, subtitle, groups, paid_from, remark):
     sheet.append([title])
     sheet["A1"].font = Font(bold=True, size=14)
     sheet.append([subtitle])
-    sheet.append(["Work details on the left, bank details on the right. After paying, fill PAID ON (yellow), "
-                  "then upload this file in Wages > Pay wages to mark the rows paid. Do not change PAYEE ID."])
+    sheet.append([note or "Work details on the left, bank details on the right. "
+                  "After paying, tick these workers in Wages > Pay wages and press Mark paid."])
     sheet.append([])
     sheet.append(HEAD)
     top = sheet.max_row
@@ -431,8 +445,6 @@ def _write(title, subtitle, groups, paid_from, remark):
                           _short(r["paid_on"]) if r["paid_on"] else "", "PAID" if r["paid"] else "UNPAID", r["payee"], safe(merged(r["particulars"], r["ulb"], r["ref"], remark))])
             row = sheet.max_row
             sheet.cell(row, 17).number_format = "@"
-            if not r["paid"]:
-                sheet.cell(row, 26).fill = PatternFill("solid", fgColor="FFF2CC")
             for col in range(1, len(HEAD) + 1):
                 if HEAD[col - 1]:
                     sheet.cell(row, col).border = Border(top=thin, bottom=thin, left=thin, right=thin)

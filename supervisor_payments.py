@@ -439,33 +439,30 @@ def listing(db, u, start="", end="", search="", pc="", include_reversed=False, m
 
 
 def xlsx(db, u, **filters):
-    from io import BytesIO
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    data = listing(db, u, **filters)
-    safe = lambda v: "'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@")) else v
-    book = Workbook()
-    sheet = book.active
-    sheet.title = "Paid supervisor expenses"
-    sheet.append(["Paid on", "How paid", "Field supervisor", "Supervisor ID", "Account holder", "Account number", "IFSC", "Bank",
-                  "Amount paid", "Paid from", "ULB", "PC", "Expense period", "Approved amount", "Recorded by"])
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
-        cell.fill = PatternFill("solid", fgColor="DDEBF7")
-    for x in data["items"]:
-        sheet.append([_ddmm(x["paid_on"]), x["mode"], safe(x["supervisor_name"]), x["supervisor_code"], safe(x["holder"]), x["account_no"], x["ifsc"],
-                      safe(x["bank"]), float(_d(x["amount"])), safe(x["paid_from"]), safe(x["ulb"]), safe(x["pc_name"]),
-                      f"{_ddmm(x['period_start'])} to {_ddmm(x['period_end'])}", float(_d(x["approved_amount"])), safe(x["author_name"] or "")])
-        sheet.cell(sheet.max_row, 6).number_format = "@"
-    sheet.append(["Total", "", "", "", "", "", "", "", float(_d(data["total"]))])
-    for cell in sheet[sheet.max_row]:
-        cell.font = Font(bold=True)
-    for i, w in enumerate([11, 13, 24, 12, 24, 20, 13, 24, 12, 14, 20, 18, 24, 14, 16], 1):
-        sheet.column_dimensions[get_column_letter(i)].width = w
-    out = BytesIO()
-    book.save(out)
-    return out.getvalue()
+    """The paid list in the same layout as the bank payment sheet, one row per payment, with PAID ON filled in."""
+    found = listing(db, u, **filters)["items"]
+    sheets = {r["id"]: r for r in _rows(db, u, list(dict.fromkeys(x["sheet"] for x in found)), False)}
+    before = {}
+    for w in rows(db, "SELECT id,sheet,amount FROM fs_payment WHERE reversed IS NULL ORDER BY paid_on,id"):
+        so_far = before.setdefault(w["sheet"], [Decimal(0), {}])
+        so_far[1][w["id"]] = so_far[0]
+        so_far[0] += _d(w["amount"])
+    items = []
+    for x in found:
+        s, bank = sheets[x["sheet"]], (x["mode"] or "Bank transfer") == "Bank transfer"
+        earlier, amount = before[x["sheet"]][1][x["id"]], _d(x["amount"])
+        same = bank and x["account_no"] == s["account"]
+        items.append(dict(s, already=float(earlier), amount=float(amount), holder=x["holder"] or "", relation=s["relation"] if same else "",
+                          account=x["account_no"] or "", ifsc=x["ifsc"] or "", bank=x["bank"] or "", missing=False,
+                          particulars=_particulars(s["name"], s["period"], x["holder"] if bank else ""),
+                          paid_from=x["paid_from"] if bank else ", ".join(p for p in (x["mode"], x["paid_from"]) if p),
+                          paid_on=x["paid_on"], state="PAID" if earlier + amount >= _d(s["approved"]) else "PART PAID"))
+    items.sort(key=lambda r: (r["pc"].casefold(), r["name"].casefold(), r["id"]))
+    items.sort(key=lambda r: r["paid_on"], reverse=True)
+    start, end = filters.get("start"), filters.get("end")
+    when = f"Paid {_ddmm(day(start))} to {_ddmm(day(end))} - " if start and end else f"Paid from {_ddmm(day(start))} - " if start else f"Paid up to {_ddmm(day(end))} - " if end else ""
+    return _write("FIELD SUPERVISOR EXPENSES - BANK PAYMENT SHEET", f"{when}{len(items)} payment{'' if len(items) == 1 else 's'}", items, "", "FS EXPENSES",
+                  "Expense details on the left, bank details on the right. These payments are already marked paid.")[0]
 
 
 def pay_states(db, ids):
@@ -485,6 +482,19 @@ def pay_states(db, ids):
             out[i] = dict(status=s["status"] or "Draft", state=state(s, paid), paid=fmt(paid), approved_amount=s["approved_amount"],
                       balance=fmt(max(_d(s["approved_amount"]) - paid, Decimal(0))) if s["status"] == "Approved" else None)
     return out
+
+
+def due(db, u):
+    """Approved sheets with money still to pay: the list on which Accounts ticks who was paid."""
+    payer(u)
+    out = []
+    for r in rows(db, "SELECT id FROM fs_expense_sheet WHERE status='Approved' ORDER BY period_start,name,id"):
+        s = _payable(db, r["id"])
+        if s["balance"] > 0:
+            out.append(dict({k: s[k] for k in ("id", "name", "supervisor_code", "ulb", "pc_name", "period_start", "period_end", "holder")},
+                            bank=s["bank_name"], last4=(s["account_no"] or "")[-4:], ready=bool(s["beneficiary"] and s["account_no"]),
+                            paid=fmt(s["paid"]), balance=fmt(s["balance"])))
+    return dict(items=out, total=fmt(sum((_d(x["balance"]) for x in out), Decimal(0))))
 
 
 def counts(db, u):
@@ -513,6 +523,11 @@ HEAD = ["Sr. No", "PC NAME", "FIELD SUPERVISOR", "SUPERVISOR ID", "ULB", "EXPENS
 WORK_COLUMNS = 12
 
 
+def _particulars(name, period, holder):
+    for_whom = "" if not holder or holder.casefold() == name.casefold() else f" FOR {name.upper()}"
+    return f"FS EXPENSES {period}{for_whom}"
+
+
 def _rows(db, u, ids, unpaid_only):
     import supervisor_expenses as se
     out = []
@@ -522,7 +537,6 @@ def _rows(db, u, ids, unpaid_only):
         if unpaid_only and x["balance"] <= 0:
             continue
         holder = x["holder"] or ""
-        for_whom = "" if not holder or holder.casefold() == s["name"].casefold() else f" FOR {s['name'].upper()}"
         period = f"{_ddmm(s['period_start'])} to {_ddmm(s['period_end'])}"
         out.append(dict(id=i, pc=s["pc_name"] or "", name=s["name"], code=s["supervisor_code"], ulb=s["ulb"] or "", period=period,
                         claimed=float(_d(s["total"])), qr=float(_d(s["settlement"]["company_qr"])), over=float(_d(s["settlement"]["deductions"])),
@@ -530,12 +544,12 @@ def _rows(db, u, ids, unpaid_only):
                         approved=float(_d(x["approved_amount"])), already=float(x["paid"]), amount=float(x["balance"]),
                         holder=holder, relation=(db.execute("SELECT relation FROM beneficiary WHERE id=?", (x["beneficiary"],)).fetchone() or {"relation": ""})["relation"] if x["beneficiary"] else "",
                         account=x["account_no"] or "", ifsc=x["ifsc"] or "", bank=x["bank_name"] or "", missing=not x["account_no"],
-                        particulars=f"FS EXPENSES {period}{for_whom}", paid=x["balance"] <= 0,
+                        particulars=_particulars(s["name"], period, holder), paid=x["balance"] <= 0,
                         state=state(x, x["paid"]).upper(), approved_by=(db.execute("SELECT name FROM person WHERE id=?", (x["approved_by"],)).fetchone() or {"name": ""})["name"]))
     return out
 
 
-def _write(title, subtitle, items, paid_from, remark):
+def _write(title, subtitle, items, paid_from, remark, note=""):
     from bank_details import merged
     from io import BytesIO
     from openpyxl import Workbook
@@ -548,8 +562,8 @@ def _write(title, subtitle, items, paid_from, remark):
     sheet.append([title])
     sheet["A1"].font = Font(bold=True, size=14)
     sheet.append([subtitle])
-    sheet.append(["Expense details on the left, bank details on the right. After paying, fill PAID ON (yellow). "
-                  "For a part payment, change AMOUNT to what was paid. Then upload this file in Expenses > Pay supervisors. Do not change SHEET ID."])
+    sheet.append([note or "Expense details on the left, bank details on the right. "
+                  "After paying, tick these supervisors in Expenses > Pay supervisors and press Mark paid."])
     sheet.append([])
     sheet.append(HEAD)
     top = sheet.max_row
@@ -568,8 +582,8 @@ def _write(title, subtitle, items, paid_from, remark):
             approvers.add(r["approved_by"])
         sheet.append([n, safe(r["pc"]), safe(r["name"]), r["code"], safe(r["ulb"]), r["period"], r["claimed"], r["over"] or None, r["adv"] or None, r["qr"] or None,
                       r["approved"], r["already"] or None, "", safe(r["holder"]) if not r["missing"] else "BANK DETAILS MISSING", r["relation"],
-                      r["account"], r["ifsc"], safe(r["bank"]), r["amount"], safe(r["particulars"]), safe(paid_from), safe(remark),
-                      "", r["state"], r["id"], safe(merged(r["particulars"], r["ulb"], r["code"], remark))])
+                      r["account"], r["ifsc"], safe(r["bank"]), r["amount"], safe(r["particulars"]), safe(r.get("paid_from", paid_from)), safe(remark),
+                      _ddmm(r["paid_on"]) if r.get("paid_on") else "", r["state"], r["id"], safe(merged(r["particulars"], r["ulb"], r["code"], remark))])
         row = sheet.max_row
         sheet.cell(row, 16).number_format = "@"
         sheet.cell(row, 23).fill = yellow
@@ -580,7 +594,7 @@ def _write(title, subtitle, items, paid_from, remark):
             for col in (14, 16, 17, 18):
                 sheet.cell(row, col).fill = red
     sheet.append([])
-    sheet.append(["", "", f"Supervisors: {len(items)}" + (f" ({missing} missing bank details)" if missing else ""), "", "", "", "", "", "", "", "", "", "",
+    sheet.append(["", "", f"Supervisors: {len({r['code'] for r in items})}" + (f" ({missing} missing bank details)" if missing else ""), "", "", "", "", "", "", "", "", "", "",
                   "", "", "", "", "TOTAL", float(total)])
     for cell in sheet[sheet.max_row]:
         cell.font = Font(bold=True)
@@ -623,6 +637,23 @@ def period_sheet(db, u, start, end, paid_from="", remark="", unpaid_only=True):
                            items, clean(paid_from, 60), clean(remark, 60) or "FS EXPENSES")
     for r in items:
         audit(db, u["id"], "Downloaded bank payment sheet", "fs_expense_sheet", r["id"], f"Combined sheet {start}..{end}")
+    return raw
+
+
+def chosen_sheet(db, u, ids, paid_from=""):
+    """The ticked supervisor sheets in one Excel, to pay from the bank."""
+    payer(u)
+    ids = list(dict.fromkeys(ids))
+    require(0 < len(ids) <= 2000, "Tick the supervisors to put in the Excel.")
+    for i in ids:
+        s = _payable(db, i)
+        who = f"{s['name']} ({_ddmm(s['period_start'])} to {_ddmm(s['period_end'])})"
+        require(s["status"] == "Approved", f"{who}: the sheet is not approved yet.")
+        require(s["balance"] > 0, f"{who} is already fully paid. Refresh the list.")
+    items = sorted(_rows(db, u, ids, True), key=lambda r: (r["pc"].casefold(), r["name"].casefold(), r["id"]))
+    raw, total, n = _write("FIELD SUPERVISOR EXPENSES - BANK PAYMENT SHEET", n_sheets(len(items)), items, clean(paid_from, 60), "FS EXPENSES")
+    for r in items:
+        audit(db, u["id"], "Downloaded bank payment sheet", "fs_expense_sheet", r["id"], f"Combined sheet of {n}")
     return raw
 
 

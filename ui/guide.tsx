@@ -23,8 +23,8 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
   {title:'The final approver decides',text:'Checked sheets go to the project manager by themselves. Approvals shows where each sheet is.',go:['Approvals'],label:'Approvals'},
  ]},
  {h:'5. Pay',when:'After approval',steps:[
-  {title:'Download the bank payment sheet',text:'One Excel for all approved sheets of the week.',go:['Expenses','Pay supervisors'],label:'Expenses → Pay supervisors'},
-  {title:'Mark payments paid',text:'Select the paid rows on screen, or upload the sheet with the payment dates filled in.',go:['Wages','Paid wages'],label:'Wages → Pay wages'},
+  {title:'Pay and mark paid',text:'Pay the supervisors from your bank, tick their names and press “Mark paid”. “Excel for the bank” gives the ticked names in one list.',go:['Expenses','Pay supervisors'],label:'Expenses → Pay supervisors'},
+  {title:'Mark payments paid',text:'Pay the workers from your bank, tick their names and press “Mark paid”. “Excel for the bank” gives the ticked names in one list.',go:['Wages','Paid wages'],label:'Wages → Pay wages'},
   {title:'Check what is still to pay',text:'Approved, paid and still-to-pay amounts in one table.',go:['Payments'],label:'Payments'},
  ]},
  {h:'6. Report and check',when:'Any time',steps:[

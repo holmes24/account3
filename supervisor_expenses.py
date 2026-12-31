@@ -1661,11 +1661,13 @@ def upload_detail(db, u, uid):
     x["counts"] = {k: sum(1 for r in x["rows"] if r["kind"] == k) for k in CHOICES}
     x["undecided"] = sum(1 for r in x["rows"] if not r["decision"])
     current = find_sheet(db, u, x["supervisor"], x["period_start"], x["period_end"])
-    x["stale"] = x["status"] == "Open" and ((current or {}).get("version", 0) != x["sheet_version"] or (current or {}).get("id") != x["sheet"])
+    x["stale"] = x["status"] == "Open" and (current or {}).get("id") != x["sheet"]
     if x["status"] == "Open" and not x["stale"]:
-        external = lambda items: {(r["line"], r["category"]): r for r in items if r.get("source")}
-        current = _period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"])
-        x["stale"] = external(rec) != external(current)
+        # Only other expenses make a comparison out of date. Choosing the bank account or writing a narration also gives
+        # the sheet a new version, but the decisions still fit.
+        touched = (current or {}).get("version", 0) != x["sheet_version"]
+        records = lambda items: {(r["line"], r["category"]): r for r in json.loads(json.dumps(items)) if touched or r.get("source")}
+        x["stale"] = records(rec) != records(_period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"]))
     photos = sorted({p for r in x["items"] for p in r.get("photos") or []})
     x["photos"] = {r["id"]: r for r in rows(db, "SELECT id,name,status,sheet FROM fs_bill WHERE id IN (%s)" % ",".join("?" * len(photos)), photos)}
     sent = db.execute("SELECT id,note FROM fs_form WHERE upload=?", (uid,)).fetchone()

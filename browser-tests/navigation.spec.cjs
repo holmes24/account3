@@ -46,9 +46,10 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  await page.getByRole('button',{name:'Bill photos',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Photos to check'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Enter bill'})).toHaveCount(0);
- await page.getByRole('button',{name:'More tabs'}).click();
- await page.getByRole('button',{name:'Other claims',exact:true}).click();
- await expect(page.locator('.registerFilter').first()).toBeVisible();
+ // The older hand-typed claims stay out of sight while there are none.
+ await expect(page.getByRole('button',{name:'Pay supervisors',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'More tabs'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Other claims',exact:true})).toHaveCount(0);
  await page.locator('aside nav button').filter({hasText:'Reports'}).first().click();
  const more=page.getByRole('button',{name:'More tabs'});
  if(await more.count())await more.click();

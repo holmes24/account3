@@ -196,7 +196,7 @@ table.dt th.num .dt-sort{flex-direction:row-reverse}
 .content .dt-cards{max-height:none}
 .fs-sum small{color:#52687c}.fs-sum .fs-pay small{color:#c9d8e6}
 .fs-red{color:#b42318!important}
-.indates{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:12px 0}
+.dt tr.paygroup td{background:#eef3f8}
 .listsum{margin:12px 2px 0;text-align:right;color:var(--soft-ink)}.listsum b{color:var(--ink);font-size:16px}
 .menu>div a{display:flex;align-items:center;gap:9px;padding:10px;border-radius:7px;font-size:14px;color:var(--ink);text-decoration:none}.menu>div a:hover{background:var(--well)}
 .content .billcard{grid-template-columns:200px minmax(0,1fr)}.billcard .billthumb{width:200px;height:200px}.billcard .billthumb img{object-fit:contain}

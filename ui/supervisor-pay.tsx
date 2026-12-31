@@ -1,8 +1,8 @@
 import {AccountLink} from './account-link';
 import {expensePeriod} from './periods';
 import React,{useState} from 'react';
-import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,Upload} from 'lucide-react';
-import {api,sum,isPayer} from './lib';
+import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,ChevronLeft,ChevronRight} from 'lucide-react';
+import {api,sum,isPayer,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {PAY_MODES} from './supervisor-settlement';
@@ -94,7 +94,71 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  </div>;
 }
 
-/** Expenses → Pay supervisors: what is waiting, the weekly bank payment sheet, the upload after paying, and the paid list. */
+/** Who still has to be paid: tick the ones you paid and press one button. The payment details are asked after that. */
+function ToPay({waiting,open,done}:any){
+ const [data,err,load]=useLoad<any>('supervisor-payments/due',[]);
+ const [sel,Sel]=useState<number[]>([]),[dates,Dates]=useState<string[]|null>(null),[every,Ev]=useState(false),[asking,Ask]=useState(false);
+ const items:any[]=data?.items||[];
+ // The present expense dates, or the latest dates with something to pay when the present ones have nothing yet.
+ const inside=(x:any,[a,b]:string[])=>(!a||x.period_end>=a)&&(!b||x.period_start<=b);
+ const now=expensePeriod(today());
+ const span=dates||(!items.length||items.some(x=>inside(x,now))?now:expensePeriod(items.map(x=>x.period_end).sort().pop()));
+ const recent=items.filter(x=>inside(x,span)),shown=every?items:recent,chosen=shown.filter(x=>sel.includes(x.id));
+ const total=(l:any[])=>inr(sum(l.map(x=>String(x.balance))));
+ const show=(d:string[])=>{Dates(d);Ev(false);Sel([])};
+ const step=(n:number)=>{const d=new Date(span[n<0?0:1]+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);show(expensePeriod(d.toISOString().slice(0,10)))};
+ const hidden=items.filter(x=>!shown.includes(x)),valid=!!span[0]&&!!span[1]&&span[0]<=span[1];
+ const excel=async()=>{
+  const r=await fetch(`/api/supervisor-payments/chosen-sheet?sheets=${chosen.map(x=>x.id).join(',')}&paid_from=${encodeURIComponent(localStorage.getItem('fl-paid-from')||'YES BANK')}`);
+  if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||'Could not prepare the Excel.');
+  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=`Supervisor-bank-payments-${ddmmyyyy(today()).replace(/\//g,'-')}.xlsx`;a.click();URL.revokeObjectURL(a.href)};
+ return <Section title="Supervisors to pay" sub="Pay them from your bank, tick their names and press “Mark paid”. No money is sent from here." actions={<Reload load={load}/>}>
+  <ErrorText e={err}/>
+  {!data&&!err&&<p className="muted">Loading…</p>}
+  {data&&!items.length&&<p>Nobody is waiting for payment.{waiting>0&&` ${waiting} sheet${waiting===1?' is':'s are'} still being checked.`}</p>}
+  {items.length>0&&<>
+   <div className="filterbar">
+    <div className="stepper" role="group" aria-label="Expense dates">
+     <button className="iconbtn" aria-label="Previous dates" title="Previous dates" disabled={!valid} onClick={()=>step(-1)}><ChevronLeft size={16}/></button>
+     <L label="Period from"><input type="date" value={span[0]} onChange={e=>show([e.target.value,span[1]])}/></L>
+     <L label="Period to"><input type="date" value={span[1]} onChange={e=>show([span[0],e.target.value])}/></L>
+     <button className="iconbtn" aria-label="Next dates" title="Next dates" disabled={!valid} onClick={()=>step(1)}><ChevronRight size={16}/></button></div>
+    <button className={'soft small'+(every?' selected':'')} aria-pressed={every} onClick={()=>{Dates(span);Ev(true);Sel([])}}>All dates</button>
+    <div className="row gap" style={{alignItems:'center',flexWrap:'wrap',marginLeft:'auto'}}><span role="status"><b>{chosen.length?`${chosen.length} ticked, ${total(chosen)}`:`${total(shown)} to pay`}</b></span>
+     <Busy cls="soft" label="Excel for the bank" disabled={!chosen.length} run={excel}/>
+     <button className="primary" disabled={!chosen.length} onClick={()=>Ask(true)}>Mark paid</button></div></div>
+   {hidden.length>0&&<p className="muted small">{shown.length?'':'Nothing to pay in these dates. '}{hidden.length} more unpaid sheet{hidden.length===1?'':'s'}, {total(hidden)}, in other dates. Press “All dates” to see {hidden.length===1?'it':'them'}.</p>}
+   {shown.length>0&&<div className="dt-wrap dt-cards"><table className="dt"><thead><tr><th style={{width:34}}><input type="checkbox" aria-label="Tick all" checked={chosen.length===shown.length} onChange={e=>Sel(e.target.checked?shown.map(x=>x.id):[])}/></th><th>Supervisor</th><th>Expenses of</th><th>Bank account</th><th className="num">To pay</th></tr></thead><tbody>
+    {shown.map(x=><tr key={x.id} className={sel.includes(x.id)?'selected':''}>
+     <td data-label="I paid this"><input type="checkbox" aria-label={`Paid ${x.name}, ${inr(x.balance)}`} checked={sel.includes(x.id)} onChange={e=>Sel(e.target.checked?[...sel,x.id]:sel.filter(i=>i!==x.id))}/></td>
+     <td data-label="Supervisor">{open?<button className="textbtn" onClick={()=>open(x.id)}><b>{x.name}</b></button>:<b>{x.name}</b>}<small className="block muted">{x.ulb||x.supervisor_code}</small></td>
+     <td data-label="Expenses of"><span className="nowrap">{ddmmyyyy(x.period_start)} – {ddmmyyyy(x.period_end)}</span></td>
+     <td data-label="Bank account">{x.ready?<>{x.holder}<small className="block muted">····{x.last4}{x.bank?' · '+x.bank:''}</small></>:<span className="fs-red">No account. {open?<button className="textbtn" onClick={()=>open(x.id)}>Add it</button>:'Open the sheet to add it.'}</span>}</td>
+     <td data-label="To pay" className="num"><b>{inr(x.balance)}</b>{Number(x.paid)>0&&<small className="block muted">{inr(x.paid)} paid before</small>}</td></tr>)}
+   </tbody></table></div>}</>}
+  {asking&&<PaidDialog items={chosen} close={()=>Ask(false)} done={(x:string)=>{Ask(false);Sel([]);Dates(span);load();done(x)}}/>}
+ </Section>;
+}
+
+/** Asked once, after the supervisors are ticked: when, how and from which bank they were paid. */
+function PaidDialog({items,close,done}:any){
+ const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom(),[mode,Mo]=useState('Bank transfer');
+ const bank=mode==='Bank transfer',missing=bank?items.filter((x:any)=>!x.ready):[],all=inr(sum(items.map((x:any)=>String(x.balance))));
+ return <Modal title={`Mark ${all} as paid`} sub="Only after you have paid them and checked the signed final sheets." onClose={close}><div className="pad">
+  <div className="dt-wrap"><table className="dt"><tbody>{items.map((x:any)=><tr key={x.id}><td><b>{x.name}</b><small className="block muted">{bank?(x.ready?`${x.holder} ····${x.last4}`:'No bank account'):`${ddmmyyyy(x.period_start)} – ${ddmmyyyy(x.period_end)}`}</small></td><td className="num"><b>{inr(x.balance)}</b></td></tr>)}</tbody></table></div>
+  <div className="fields" style={{margin:'14px 0'}}>
+   <L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
+   <L label="How paid"><select value={mode} onChange={e=>Mo(e.target.value)}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
+   <L label="Paid from"><input value={paidFrom} onChange={e=>PF(e.target.value)} placeholder="YES BANK / GPay"/></L></div>
+  {missing.length>0&&<Note kind="warn">{missing.map((x:any)=>x.name).join(', ')}: no bank account. Untick, add the account first, or choose another way under “How paid”.</Note>}
+  <div className="row gap" style={{justifyContent:'flex-end'}}><button className="soft" onClick={close}>Cancel</button>
+   <Busy label={`Yes, ${all} is paid`} disabled={!paidOn||missing.length>0} run={async()=>{
+    const r=await api('supervisor-payments',{signed_sheet:true,paid_on:paidOn,paid_from:paidFrom,mode,items:items.map((x:any)=>({sheet:x.id,amount:x.balance}))});
+    done(`Marked ${r.count} sheet${r.count===1?'':'s'} paid, ${inr(r.total)}.`)}}/></div>
+ </div></Modal>;
+}
+
+/** Expenses → Pay supervisors: who is to be paid, and the paid list. */
 export function PaySupervisors({user,open}:any){
  const [counts,,loadCounts]=useLoad<any>('supervisor-payments/counts',[]);
  const [f,F]=useState<any>({start:'',end:'',pc:'',search:'',mode:'',reversed:''});
@@ -105,11 +169,10 @@ export function PaySupervisors({user,open}:any){
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.type==='checkbox'?(e.target.checked?'1':''):e.target.value});
  const c=(k:string)=>counts?.[k]||{count:0,amount:'0'};
  return <div className="wb-grid">
-  {counts&&<p className="listsum"><b>{inr(sum([String(c('Unpaid').amount),String(c('Part paid').amount)]))}</b> to pay on {c('Unpaid').count+c('Part paid').count} approved sheet{c('Unpaid').count+c('Part paid').count===1?'':'s'}. {c('Waiting for approval').count>0&&<>{c('Waiting for approval').count} more {c('Waiting for approval').count===1?'is':'are'} still being checked. </>}To pay only one supervisor, open the sheet.</p>}
-  <div className="twosteps"><WeeklySheet/>
-  <UploadPaid done={(t:string)=>{M(t);refresh()}}/></div>
+  <ToPay waiting={c('Waiting for approval').count} open={open} done={(x:string)=>{M(x);refresh()}}/>
+  {msg&&<Note>{msg}</Note>}
   <Section title="Paid supervisor expenses"
-   actions={<><a className="soft small" href={'/api/supervisor-payments/xlsx?'+q}><Download size={14}/>Download Excel</a><Reload load={refresh}/></>}>
+   actions={<><a className="soft small" href={'/api/supervisor-payments/xlsx?'+q}><Download size={14}/>Excel of these payments</a><Reload load={refresh}/></>}>
    <div className="filterbar">
     <L label="Paid between"><input type="date" value={f.start} onChange={set('start')}/></L>
     <L label="and"><input type="date" value={f.end} onChange={set('end')}/></L>
@@ -120,66 +183,15 @@ export function PaySupervisors({user,open}:any){
    </div>
    <datalist id="fs-pay-pcs">{[...new Set((data?.items||[]).map((x:any)=>x.pc_name).filter(Boolean))].map((x:any)=><option key={x} value={x}/>)}</datalist>
    {data?.count>0&&<p className="listsum">{data.count} payment{data.count===1?'':'s'}, total <b>{inr(data.total)}</b></p>}
-   <ErrorText e={err}/>{msg&&<Note>{msg}</Note>}
-   <DataTable rows={data?.items||[]} initialSort="paid_on" onRow={open?(r:any)=>open(r.sheet):undefined} empty="No supervisor paid yet. Do steps 1 and 2 above, or open an approved sheet and mark it paid." cols={[
-    {key:'paid_on',label:'Paid on',date:true},{key:'mode',label:'How paid',render:(r:any)=>r.mode||'Bank transfer'},
+   <ErrorText e={err}/>
+   <DataTable rows={data?.items||[]} onRow={open?(r:any)=>open(r.sheet):undefined} empty="No supervisor paid yet." cols={[
+    {key:'paid_on',label:'Paid on',render:(r:any)=><>{ddmmyyyy(r.paid_on)}<small className="block muted">{r.mode||'Bank transfer'}{r.paid_from?', '+r.paid_from:''}</small></>},
     {key:'supervisor_name',label:'Supervisor',render:(r:any)=><><AccountLink id={r.supervisor} name={r.supervisor_name}/><small>{r.ulb||r.supervisor_code}</small></>},
     {key:'holder',label:'Paid to',render:(r:any)=><>{r.holder}{r.account_no&&<small className="block muted">····{String(r.account_no).slice(-4)} · {r.bank||r.ifsc}</small>}</>},
-    {key:'amount',label:'Amount',money:true},{key:'paid_from',label:'Paid from'},
+    {key:'amount',label:'Amount',money:true},
     {key:'period_start',label:'For',render:(r:any)=><><span className="nowrap">{ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</span>{r.pc_name&&<small className="block muted">PC {r.pc_name}</small>}</>},
     {key:'author_name',label:'Recorded by',render:(r:any)=><>{r.author_name}<small className="block muted">{stamp(r.created)}{r.source==='Sheet upload'?' · uploaded':''}</small></>},
+    {key:'sheet',label:'Expense sheet',render:(r:any)=><span className="row gap" style={{flexWrap:'nowrap'}}>{open&&<button className="soft small" onClick={e=>{e.stopPropagation();open(r.sheet)}}>Open sheet</button>}<a className="soft small" href={`/api/supervisor-expenses/${r.sheet}/xlsx`} onClick={e=>e.stopPropagation()} aria-label={`Expense sheet of ${r.supervisor_name} in Excel`}><Download size={13}/>Excel</a></span>},
     {key:'reversed',label:'',render:(r:any)=>r.reversed?<span className="pill grey" title={r.reverse_reason}>Cancelled: {r.reverse_reason}</span>:<button className="textbtn small" onClick={async(e)=>{e.stopPropagation();try{if(await cancelPayment(r.id,r.supervisor_name,r.amount)){M(`Payment to ${r.supervisor_name} cancelled.`);refresh()}}catch(x:any){M(x.message)}}}><Undo2 size={12}/>Cancel</button>}]}/>
   </Section></div>;
-}
-
-/** Says how much the chosen dates cover, and what approved work they leave out. */
-export function InDates({from,to,rows,loaded,show}:any){
- if(!loaded)return null;
- const inside=rows.filter((r:any)=>r.from>=from&&r.to<=to),out=rows.filter((r:any)=>!inside.includes(r));
- const say=(xs:any[])=>`${xs.length} sheet${xs.length===1?'':'s'}, ${inr(sum(xs.map((x:any)=>String(x.amount||'0'))))}`;
- const first=[from,...out.map((x:any)=>x.from)].sort()[0],last=[to,...out.map((x:any)=>x.to)].sort().slice(-1)[0];
- return <div className={'wb-note indates'+(out.length?' warn':'')} role="status"><span>Still to pay in these dates: <b>{say(inside)}</b>.{out.length>0&&<> Approved but outside these dates: <b>{say(out)}</b>.</>}</span>{out.length>0&&<button className="soft small" onClick={()=>show(first,last)}>Include {out.length===1?'it':'them'}</button>}</div>;
-}
-
-function WeeklySheet(){
- const [all]=useLoad<any>('supervisor-expenses?summary=true',[]);
- const [from,F]=useState(()=>expensePeriod(today())[0]),[to,T]=useState(()=>expensePeriod(today())[1]),[which,W]=useState('unpaid'),[paidFrom,PF]=usePaidFrom(),[remark,R]=useState('');
- const [err,E]=useState('');
- const ready=from&&to&&from<=to;
- const href=`/api/supervisor-payments/bank-sheet?start=${from}&end=${to}&rows=${which}&paid_from=${encodeURIComponent(paidFrom)}&remark=${encodeURIComponent(remark)}`;
- return <Section step={1} title="Weekly bank payment sheet" sub="One Excel with every approved sheet. Pay from it.">
-  <div className="fields six">
-   <L label="Expense period from"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
-   <L label="to"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
-   <L label="Which sheets"><select value={which} onChange={e=>W(e.target.value)}><option value="unpaid">Only amounts still to pay</option><option value="all">Every approved sheet, showing what is paid</option></select></L>
-   <L label="Paid from (Bank / GPay)"><input value={paidFrom} onChange={e=>PF(e.target.value)}/></L>
-   <L label="Remark on the sheet (optional)"><input value={remark} onChange={e=>R(e.target.value)} placeholder="e.g. FS EXPENSES"/></L>
-  </div>
-  <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{e.preventDefault();if(!ready){E('Choose the from and to dates.');return}E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Supervisor-bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
-  {ready&&<InDates from={from} to={to} loaded={!!all} rows={(all?.items||[]).filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>({from:x.period_start,to:x.period_end,amount:x.balance}))} show={(a:string,b:string)=>{F(a);T(b)}}/>}
-  <ErrorText e={err}/>
-  <p className="muted small">After paying, type the payment date in the yellow column. A red row has no bank account yet.</p>
- </Section>;
-}
-
-function UploadPaid({done}:any){
- const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[err,E]=useState(''),[busy,B]=useState(false);
- const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom();
- const read=async(id:number)=>{E('');P(null);try{P(await api('supervisor-payments/import',{document:id,paid_on:paidOn,paid_from:paidFrom}))}catch(x:any){E(x.message)}};
- return <Section step={2} title="Upload the paid bank sheet" sub="Fill in the payment dates and upload the same Excel. You see the list before anything is saved.">
-  <div className="fields six">
-   <L label="Filled bank payment sheet (.xlsx)"><input type="file" accept=".xlsx" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;B(true);try{const fd=new FormData();fd.append('file',file);const r=await api('upload',fd);const id=r.files?.[0]?.id;if(!id)throw Error(r.files?.[0]?.error||'Upload failed.');D({id,name:file.name});await read(id)}catch(x:any){E(x.message)}finally{B(false)}}}/></L>
-   <L label="Payment date (if the sheet has none)"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
-   <L label="Paid from bank (if the sheet has none)"><input value={paidFrom} onChange={e=>PF(e.target.value)}/></L>
-   {doc&&<div className="field"><span>&nbsp;</span><button className="soft" onClick={()=>read(doc.id)}>Read the file again</button></div>}
-  </div>
-  {busy&&<p className="muted">Reading the sheet…</p>}<ErrorText e={err}/>
-  {preview&&<>
-   <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} supervisor sheet(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}</Note>
-   {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Field supervisor'},{key:'period',label:'Expense period'},{key:'amount',label:'Amount paid',render:(r:any)=><>{inr(r.amount)}{r.part&&<small className="warn">Part payment · {inr(Number(r.balance)-Number(r.amount))} still due</small>}</>},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
-   {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Field supervisor'},{key:'reason',label:'Why skipped'}]}/></details>}
-   <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>
-    {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Confirm you checked every signed final expense sheet. Mark ${preview.ready.length} supervisor sheet(s) as paid from ${preview.file}?`} run={async()=>{const r=await api('supervisor-payments/import',{document:doc.id,paid_on:paidOn,paid_from:paidFrom,commit:true,signed_sheet:true});P(null);D(null);done(`Marked ${r.count} supervisor sheet(s) paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div>
-  </>}
- </Section>;
 }

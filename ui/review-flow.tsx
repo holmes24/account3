@@ -281,7 +281,7 @@ export function BackdatedPlates({user}:any){
   return <span className="row gap" style={{flexWrap:'nowrap'}}><select value={r.beneficiary||''} aria-label={'Bank account for '+r.worker} style={{maxWidth:200}} onChange={x=>run(`wage-registers/backdated/${r.id}`,{action:'bank',beneficiary:x.target.value?Number(x.target.value):null})}>
    <option value="">No bank account</option>{rank(r).map((b:any)=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>
    <button className="soft small" onClick={()=>A(adding?.id===r.id?null:r)}><Plus size={13}/>New</button></span>};
- return <Section title="Back-dated plates" sub="Old plates that were missed in their own wage sheet." how={<>Add the plates with their work date. The project manager approves them. They are then paid like regular wages: they are also on the weekly bank payment sheet under Pay wages.</>}
+ return <Section title="Back-dated plates" sub="Old plates that were missed in their own wage sheet." how={<>Add the plates with their work date. The project manager approves them. They are then paid like regular wages: tick them under Pay wages.</>}
   actions={<>{fin&&<button className="primary" onClick={()=>F({ulb:'',worker:'',work_from:'',work_to:'',added_on:today,plates:'',rate:'',reason:''})}><Plus size={14}/>Add back-dated plates</button>}<a className="soft small" href={'/api/wage-registers/backdated.xlsx?'+new URLSearchParams({status})}><Download size={14}/>Download report</a><Reload load={async()=>{await load();fin&&await reloadSaved()}}/></>}>
   <div className="filterbar"><L label="Show"><select value={status} onChange={x=>St(x.target.value)}><option value="">All</option><option>Waiting for approval</option><option>Approved</option><option>Paid</option><option>Rejected</option></select></L></div>
   {f&&<div className="fields six panel pad"><L label="ULB"><input value={f.ulb} onChange={x=>F({...f,ulb:x.target.value})}/></L><L label="Worker"><input value={f.worker} onChange={x=>F({...f,worker:x.target.value})}/></L>
@@ -311,25 +311,7 @@ export function BackdatedPlates({user}:any){
     {payer&&r.status==='Approved'&&(r.beneficiary?<button className="primary small" onClick={()=>P({...r,paid_on:today})}>Record payment</button>:<span className="muted small">Pick bank account first</span>)}
     {payer&&r.status==='Paid'&&<button className="textbtn small" onClick={()=>{const n=window.prompt(`Cancel the payment of ${r.ref}? It will show as approved and unpaid again. Enter the reason (for example: returned by bank).`);if(n)run(`wage-registers/backdated/${r.id}`,{action:'unpay',note:n},`Payment of ${r.ref} cancelled.`)}}>Cancel payment</button>}</span></>}]}/>
   {d&&<p className="muted small">Total (not rejected): <b>{inr(d.total)}</b>. ★ marks accounts saved for this worker before.</p>}
-  {payer&&toPay.length>0&&<BackdatedUpload done={(t:string)=>{M(t);load()}}/>}
  </Section>;
-}
-
-/** Upload the filled back-dated plates bank sheet: every row with a payment date is marked paid. */
-function BackdatedUpload({done}:any){
- const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[e,E]=useState(''),[busy,B]=useState(false);
- const paidFrom=localStorage.getItem('fl-paid-from')||'';
- const read=async(id:number)=>{E('');P(null);try{P(await api('wage-registers/backdated/import',{document:id,paid_from:paidFrom}))}catch(x:any){E(x.message)}};
- return <details className="fold" style={{marginTop:12}}><summary>Upload the paid bank sheet</summary><p className="muted small">After paying, type the payment date in the yellow column of the bank sheet, then upload it here.</p>
-  <L label="Filled bank payment sheet (.xlsx)"><input type="file" accept=".xlsx" disabled={busy} onChange={async ev=>{const file=ev.target.files?.[0];ev.target.value='';if(!file)return;B(true);try{const fd=new FormData();fd.append('file',file);const r=await api('upload',fd);const id=r.files?.[0]?.id;if(!id)throw Error(r.files?.[0]?.error||'Upload failed.');D({id,name:file.name});await read(id)}catch(x:any){E(x.message)}finally{B(false)}}}/></L>
-  <ErrorText e={e}/>
-  {preview&&<>
-   {preview.ready.length>0&&<p className="small">{preview.ready.length} ready to mark paid · {inr(preview.total)}: {preview.ready.map((x:any)=>`${x.ref} ${x.worker}`).join(', ')}</p>}
-   {preview.skipped.length>0&&<Note kind="warn">Not marked: {preview.skipped.map((x:any)=>`${x.ref} ${x.worker}: ${x.reason}`).join('; ')}</Note>}
-   {!preview.ready.length&&!preview.skipped.length&&<Note kind="warn">No row in this file has a payment date.</Note>}
-   <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>
-    {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Mark ${preview.ready.length} back-dated entr${preview.ready.length===1?'y':'ies'} paid from ${preview.file}?`} run={async()=>{const r=await api('wage-registers/backdated/import',{document:doc.id,paid_from:paidFrom,commit:true});P(null);D(null);done(`Marked ${r.count} back-dated entr${r.count===1?'y':'ies'} paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div></>}
- </details>
 }
 
 /** Load the review stage of a sheet: used to show the Approve button only when it is ready. */

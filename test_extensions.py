@@ -787,6 +787,58 @@ class BankDetails(WageComparisons):
         raw = self.acct.get("/api/wage-payments/xlsx?search=Pay")
         self.assertEqual(raw.status_code, 200)
 
+    def test_tick_and_pay_wages(self):
+        """Pay wages: the due list, the bank sheet of the ticked workers, marking them paid, and the same sheet for the paid ones."""
+        import bank_details
+        cid, ys = self._approved_with_bank("Tick Team", ["Tick One", "Tick Two"], "2026-01-05", "2026-01-11")
+        one_, two = sorted(ys, key=lambda y: y["name"])
+        kid = self.ok(self.acct.post("/api/bank-details", json=dict(name="Tick Late", account_no="6677889900", ifsc="SBIN0006677", bank="SBI")))["id"]
+        bid = self.ok(self.acct.post("/api/wage-registers/backdated", json=dict(ulb="Tick Nagar", worker="Tick Late", work_from="2026-01-05", work_to="2026-01-05",
+                                                                               added_on="2026-01-09", plates="4", rate="5", reason="Book came late")))["id"]
+        self.ok(self.acct.post(f"/api/wage-registers/backdated/{bid}", json=dict(action="bank", beneficiary=kid)))
+        due = lambda: {x["id"]: x for x in self.ok(self.acct.get("/api/wage-payments/due"))["items"]}
+        late = f"BP-{bid}"
+        self.assertNotIn(late, due(), "Not approved yet")
+        self.ok(self.sig.post(f"/api/wage-registers/backdated/{bid}", json=dict(action="approve")))
+        found = due()
+        self.assertEqual((found[str(one_["id"])]["sheet"], found[str(one_["id"])]["ready"], found[late]["amount"], found[late]["last4"]), (cid, True, "20", "9900"))
+        for client in (self.field, self.sig, self.coord):
+            self.assertEqual(client.get("/api/wage-payments/due").status_code, 400)
+            self.assertEqual(client.get(f"/api/wage-payments/chosen-sheet?payees={two['id']}").status_code, 400)
+        def grid(raw):
+            self.assertEqual(raw.status_code, 200, raw.text[:300])
+            ws = load_workbook(io.BytesIO(raw.content)).active
+            self.assertEqual([c.value or "" for c in ws[5]], bank_details.HEAD)
+            return [dict(zip(bank_details.HEAD, r)) for r in ws.iter_rows(min_row=6, values_only=True) if isinstance(r[0], int)]
+        # Only the ticked ones; the second of a team still shows the team's plates when the first is not ticked.
+        before = grid(self.acct.get(f"/api/wage-payments/chosen-sheet?payees={two['id']},{late}&paid_from=YES BANK"))
+        self.assertEqual([r["WORKING STAFF NAME"] for r in before], ["Tick Two", "Tick Late"])
+        self.assertTrue(before[0]["PLATES / UNITS"])
+        self.assertEqual({r["PAYMENT STATUS"] for r in before}, {"UNPAID"})
+        self.assertEqual(self.acct.get("/api/wage-payments/chosen-sheet?payees=").status_code, 400)
+        self.assertEqual(self.acct.get("/api/wage-payments/chosen-sheet?payees=x").status_code, 400)
+        pay = lambda *ids, day="2026-01-13": self.acct.post("/api/wage-payments", json=dict(paid_on=day, paid_from="YES BANK", items=[dict(payee=i) for i in ids]))
+        self.assertIn("listed twice", pay(two["id"], str(two["id"])).json()["detail"])
+        done = self.ok(pay(str(two["id"]), late))
+        self.assertEqual((done["count"], Decimal(done["total"])), (2, Decimal(two["amount"]) + 20))
+        self.assertIn("Already marked paid", pay(late).json()["detail"])
+        self.assertIn("no longer be paid", self.acct.get(f"/api/wage-payments/chosen-sheet?payees={two['id']}").json()["detail"])
+        self.assertEqual({k for k in due() if k in (str(one_["id"]), str(two["id"]), late)}, {str(one_["id"])})
+        # One wrong row and nobody is marked.
+        self.assertEqual(pay(one_["id"], late).status_code, 400)
+        self.assertIn(str(one_["id"]), due())
+        # The same sheet after paying, with the account it was really paid to.
+        other = self.ok(self.acct.post("/api/bank-details", json=dict(name="Tick Changed", account_no="1010101010", ifsc="SBIN0006677", bank="SBI")))["id"]
+        with connect() as db:
+            db.execute("UPDATE wage_comparison_payee SET beneficiary=? WHERE id=?", (other, two["id"])); db.commit()
+        after = grid(self.acct.get("/api/wage-payments/xlsx?start=2026-01-13&end=2026-01-13"))
+        self.assertEqual({r["WORKING STAFF NAME"] for r in after}, {"Tick Two", "Tick Late"})
+        for b in before:
+            a = next(r for r in after if r["PAYEE ID"] == b["PAYEE ID"])
+            self.assertEqual((a["PAID ON"], a["PAYMENT STATUS"]), ("13.1.26", "PAID"))
+            same = [k for k in b if k not in ("Sr. No", "PAID ON", "PAYMENT STATUS", "", "RELATION")]
+            self.assertEqual({k: a[k] for k in same}, {k: b[k] for k in same})
+
     def test_same_wages_are_not_paid_twice(self):
         dates = ("2026-02-02", "2026-02-08")
         cid, ys = self._approved_with_bank("Twice Team", ["Twice Worker"], *dates)
@@ -1361,6 +1413,8 @@ class SupervisorExpenses(Base):
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["approved_amount"], s["pay"]["balance"]), ("Unpaid", "500", "500"))
         pay = dict(signed_sheet=True, paid_on="2026-09-10", paid_from="YES BANK", items=[dict(sheet=sid, utr="FSUTR0001", amount="200")])
+        due = lambda: next((x for x in self.ok(self.acct.get("/api/supervisor-payments/due"))["items"] if x["id"] == sid), None)
+        self.assertEqual((due()["ready"], due()["balance"]), (False, "500"))
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=pay).status_code, 400, "Bank account needed first")
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/{sid}/bank-sheet").status_code, 400)
         bid = self.ok(self.acct.post("/api/bank-details", json=dict(name="Pay Sup", account_no="12345678901", ifsc="SBIN0001234", bank="STATE BANK OF INDIA",
@@ -1368,7 +1422,9 @@ class SupervisorExpenses(Base):
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=bid)))
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/{sid}/bank-sheet").status_code, 200)
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(pay, signed_sheet=False)).status_code, 400)
+        self.assertEqual((due()["ready"], due()["last4"], "account_no" in due()), (True, "8901", False))
         self.ok(self.acct.post("/api/supervisor-payments", json=pay))
+        self.assertEqual((due()["paid"], due()["balance"]), ("200", "300"))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"], s["pay"]["balance"]), ("Part paid", "200", "300"))
         open_rows = self.ok(self.acct.get("/api/reports/open-balances"))["rows"]
@@ -1395,6 +1451,12 @@ class SupervisorExpenses(Base):
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(pay, items=[dict(sheet=sid, utr="FSUTR0001")])).status_code, 400, "UTR reuse")
         self.assertIn("Cancel those payments", self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Return", note="redo")).json()["detail"])
         # The rest is paid by uploading the filled bank payment sheet (weekly sheet).
+        one = self.acct.get(f"/api/supervisor-payments/chosen-sheet?sheets={sid}")
+        self.assertEqual(one.status_code, 200)
+        cells = [c.value for r in load_workbook(io.BytesIO(one.content)).active.iter_rows() for c in r]
+        self.assertIn("12345678901", cells)
+        self.assertNotIn("upload", " ".join(str(c) for c in cells).lower())
+        self.assertEqual(self.acct.get("/api/supervisor-payments/chosen-sheet?sheets=").status_code, 400)
         raw = self.acct.get("/api/supervisor-payments/bank-sheet?start=2026-09-01&end=2026-09-30")
         self.assertEqual(raw.status_code, 200)
         book = load_workbook(io.BytesIO(raw.content)); ws = book.active
@@ -1595,10 +1657,14 @@ class SupervisorExpenses(Base):
         listed = self.ok(self.acct.get("/api/supervisor-payments?mode=UPI"))["items"]
         self.assertEqual([x["sheet"] for x in listed if x["sheet"] == first], [first])
         ws = load_workbook(io.BytesIO(self.acct.get("/api/supervisor-payments/xlsx").content)).active
-        self.assertEqual([c.value for c in ws[1]][:3], ["Paid on", "How paid", "Field supervisor"])
-        self.assertNotIn("UTR", " ".join(str(c.value) for c in ws[1]))
-        self.assertEqual((ws["I1"].value, ws.cell(ws.max_row, 1).value), ("Amount paid", "Total"))
-        self.assertEqual(ws.cell(ws.max_row, 9).value, sum(r[8] for r in ws.iter_rows(min_row=2, max_row=ws.max_row - 1, values_only=True)))
+        # Same columns as the sheet downloaded before paying, now with the paid date.
+        import supervisor_payments
+        self.assertEqual([c.value or "" for c in ws[5]], supervisor_payments.HEAD)
+        self.assertNotIn("UTR", " ".join(str(c.value) for c in ws[5]))
+        paid = [r for r in ws.iter_rows(min_row=6, values_only=True) if isinstance(r[0], int)]
+        self.assertEqual([(r[10], r[11], r[18], r[20], r[22], r[23]) for r in paid if r[24] == first],
+                         [(440, 200, 240, "UPI, GPay", "07/10/2026", "PAID"), (440, None, 200, "Cash", "06/10/2026", "PART PAID")])
+        self.assertEqual(next(r[18] for r in ws.iter_rows(min_row=6, values_only=True) if r[17] == "TOTAL"), sum(r[18] for r in paid))
         # The bill comes after payment: the photo is filed against the paid line; amounts and payment stay as they were.
         awaited = self.ok(self.acct.get(f"/api/supervisor-expenses/bills-awaited?supervisor={sup}"))["items"]
         self.assertEqual([(x["description"], x["total"], x["state"], x["note"]) for x in awaited], [("Hotel", "1000", "Paid", "hotel to send bill")])
@@ -1686,7 +1752,7 @@ class SupervisorExpenses(Base):
         self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-11-07", mode="UPI", items=[dict(sheet=sheet, utr="UPI55443322")])))
         def modes(q):
             ws = load_workbook(io.BytesIO(self.acct.get("/api/supervisor-payments/xlsx" + q).content)).active
-            return sorted({r[1] for r in ws.iter_rows(min_row=2, values_only=True) if r[0] != "Total"} - {"Bank transfer"})
+            return sorted({r[20].split(",")[0] for r in ws.iter_rows(min_row=6, values_only=True) if isinstance(r[0], int) and not r[15]})
         self.assertEqual(modes("?mode=Cash"), ["Cash"])
         self.assertEqual(modes("?mode=UPI"), ["UPI"])
         self.assertEqual(modes(""), ["Cash", "UPI"])
@@ -1996,8 +2062,14 @@ class SupervisorExpenses(Base):
             rid["Amount differs"]: dict(choice="custom", amount="85", note="Receipt shows 85"), rid["Only in upload"]: dict(choice="include"),
             rid["Only in records"]: dict(choice="exclude")})))
         self.assertEqual((d["undecided"], d["final_total"]), (0, "450"))
+        # Choosing the bank account meanwhile changes no expense, so the decisions stay and the sheet can be saved.
+        holder = self.ok(self.acct.post("/api/bank-details", json=dict(name="Compare Holder", bank="TEST BANK", account_no="000011113344", ifsc="TEST0000001")))["id"]
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sheet}/bank", json=dict(beneficiary=holder)))
+        d = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+        self.assertEqual((d["stale"], d["undecided"]), (False, 0))
         r = self.ok(self.acct.post(f"/api/supervisor-expenses/uploads/{uid}/settle", json={}))
         self.assertEqual((r["sheet"], r["total"]), (sheet, "450"))
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))["pay"]["bank"]["id"], holder)
         final = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))
         self.assertEqual(final["total"], "450")
         self.assertEqual((final["category_totals"]["Courier"], final["category_totals"]["Stationery"], final["category_totals"]["Auto"]), ("85", "45", "0"))

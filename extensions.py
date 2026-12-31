@@ -570,7 +570,12 @@ def build_router(user):
     def fs_pay_xlsx(start: str = "", end: str = "", search: str = "", pc: str = "", mode: str = "", u=Depends(user)):
         with connect() as db:
             raw = sp.xlsx(db, u, start=start, end=end, search=search, pc=pc, mode=mode)
-        return _file(raw, "Paid-supervisor-expenses.xlsx")
+        return _file(raw, "Supervisor-bank-payments-paid.xlsx")
+
+    @r.get("/supervisor-payments/due")
+    def fs_pay_due(u=Depends(user)):
+        with connect() as db:
+            return sp.due(db, u)
 
     @r.get("/supervisor-payments/counts")
     def fs_pay_counts(u=Depends(user)):
@@ -593,6 +598,12 @@ def build_router(user):
         with transaction() as db:
             raw = sp.period_sheet(db, u, start, end, paid_from, remark, rows != "all")
         return _file(raw, f"Supervisor-bank-payments-{start}-to-{end}.xlsx")
+
+    @r.get("/supervisor-payments/chosen-sheet")
+    def fs_chosen_sheet(sheets: str, paid_from: str = "", u=Depends(user)):
+        with transaction() as db:
+            raw = sp.chosen_sheet(db, u, [int(x) for x in sheets.split(",") if x.strip().isdigit()], paid_from)
+        return _file(raw, "Supervisor-bank-payments.xlsx")
 
     @r.post("/supervisor-payments/{wid}/reverse")
     def fs_pay_reverse(wid: int, p: dict, u=Depends(user)):
@@ -785,7 +796,18 @@ def build_router(user):
     def wage_pay_xlsx(start: str = "", end: str = "", ulb: str = "", wage_type: str = "", search: str = "", u=Depends(user)):
         with connect() as db:
             raw = wp.xlsx(db, u, start=start, end=end, ulb=ulb, wage_type=wage_type, search=search)
-        return _file(raw, "Paid-wages.xlsx")
+        return _file(raw, "Wage-bank-payments-paid.xlsx")
+
+    @r.get("/wage-payments/due")
+    def wage_pay_due(u=Depends(user)):
+        with connect() as db:
+            return wp.due(db, u)
+
+    @r.get("/wage-payments/chosen-sheet")
+    def wage_pay_chosen_sheet(payees: str, paid_from: str = "", u=Depends(user)):
+        with transaction() as db:
+            raw = wp.chosen_sheet(db, u, [x for x in payees.split(",") if x], paid_from)
+        return _file(raw, "Wage-bank-payments.xlsx")
 
     @r.get("/wage-payments/status")
     def wage_pay_status(u=Depends(user)):
