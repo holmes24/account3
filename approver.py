@@ -395,9 +395,12 @@ def _wage(db, eid):
 def _advance(db, eid):
     import advance_requests as ar
     a = ar.detail(db, {"id": 0, "role": "Signatory"}, eid)
-    return dict(columns="advances", amount=a["amount"], owes="0", holds=[], cannot="", note="",
+    last = a["previous"]
+    return dict(columns="advances", form=dict(rows=a["rows"], total=a["asked"], previous=last, location=a["location"], period_from=a["period_from"], period_to=a["period_to"], late=a["late"]) if a["rows"] else None, amount=a["amount"], owes="0", holds=[], cannot="", note="",
                 items=[dict(id=i, date=x["date"], amount=x["amount"], left=x["outstanding"], overdue=x["overdue"]) for i, x in enumerate(a["owed"])],
-                sums=_sums_shown([("Asked for", a["amount"], "")]), facts=[["For", a["purpose"]], ["Kind", a["kind"]], ["Needed on", a["needed_on"]], ["Asked by", a["author_name"]]],
+                sums=_sums_shown([("Asked for", a["asked"], ""), ("Less after checking", fmt(max(Decimal(0), _d(a["asked"]) - _d(a["amount"]))), "-")]),
+                facts=[["Date of advance", a["needed_on"]], ["Location", a["location"]], ["Work from", a["period_from"]], ["Work to", a["period_to"]], *([] if a["rows"] else [["For", a["purpose"]]]),
+                       ["Kind", "For daily QR payments" if a["kind"] != "Advance" else "For expenses"], ["Entered by", a["author_name"]]],
                 still_owed=a["still_owed"])
 
 

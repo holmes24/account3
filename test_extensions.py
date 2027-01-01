@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 sandbox = tempfile.TemporaryDirectory(prefix="fieldledger-ext-tests-")
@@ -25,7 +25,7 @@ from openpyxl import Workbook, load_workbook
 
 import scanify
 from server import app
-from database import DATA, connect
+from database import DATA, connect, transaction
 
 TOKEN = "fixture-token-value-123"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -2803,6 +2803,112 @@ class OfficeRoles(Base):
         self.assertIn(aid, [x["id"] for x in self.ok(self.coord.get("/api/advance-requests?all=1"))["items"]])
 
 
+    def test_advance_form_like_the_paper_one(self):
+        self.expense("Form Sup", "2026-11-01", "2026-11-02")
+        sup = next(x["id"] for x in self.ok(self.acct.get("/api/advance-requests/supervisors"))["items"] if x["name"] == "Form Sup")
+        url = "/api/advance-requests"
+        today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+        form = dict(supervisor=sup, needed_on=(today - timedelta(days=2)).isoformat(), location="Sample Nagar", period_from="2026-11-10", period_to="2026-11-12",
+                    items=[dict(item="Food", purpose="breakfast, lunch", quantity="3 days", value="1,050"), dict(item="Local travel", purpose="site visits", quantity="", value="900"),
+                           dict(item="Return by bus", purpose="", quantity="", value=""), {}])
+        self.no(self.acct.post(url, json=dict(form, items=[dict(item="Food", value="")])), "at least one row")
+        self.no(self.acct.post(url, json=dict(form, items=[dict(item="", value="50")])), "what the amount is for")
+        self.no(self.acct.post(url, json=dict(form, period_to="2026-11-09")), "period")
+        # The form arrives as a photo with the supervisor's bills. It is used here, and is no longer a bill to check.
+        from PIL import Image
+        import supervisor_bills
+        buf = io.BytesIO(); Image.new("RGB", (60, 90), "white").save(buf, "PNG")
+        with transaction() as db:
+            text = "BANK ADVANCE NEQUEST FORM\nDate of Advance Total (Aprox.) Rs.1950"
+            bill = supervisor_bills.upload(db, dict(id=self.accounts_id(), role="Accounts"), sup, "form.png", buf.getvalue(), auto=True, text=text)["id"]
+            kept = json.loads(db.execute("SELECT guess FROM fs_bill WHERE id=?", (bill,)).fetchone()[0])
+        self.assertTrue(kept["advance_form"])
+        self.assertEqual(kept["amount"], "", "An advance form never becomes an expense")
+        self.assertEqual([(x["id"], x["form"]) for x in self.ok(self.acct.get(url + "/received"))["items"]], [(bill, True)])
+        self.no(self.coord.get(url + "/received"))
+        aid = self.ok(self.acct.post(url, json=dict(form, photo=bill)))["id"]
+        self.assertEqual(self.ok(self.acct.get(url + "/received"))["items"], [])
+        a = self.ok(self.acct.get(f"{url}/{aid}"))
+        self.assertEqual((a["asked"], a["location"], len(a["rows"]), a["late"], a["previous"]), ("1950", "Sample Nagar", 3, 2, None))
+        self.assertEqual(self.acct.get(f"{url}/{aid}/photo").status_code, 200)
+        self.no(self.field.get(f"{url}/{aid}/photo"))
+        self.ok(self.step(self.acct, "advance", aid, "First check"))
+        self.ok(self.step(self.ver, "advance", aid, "Second check"))
+        seen = self.ok(self.sig.get(f"/api/approver/advances/{aid}"))
+        self.assertEqual((seen["form"]["total"], len(seen["form"]["rows"])), ("1950", 3))
+        self.assertNotIn("account_no", json.dumps(seen))
+        self.assertEqual(self.sig.get(f"/api/approver/advances/{aid}/print").status_code, 200)
+        do = lambda c, action, **p: c.post(f"{url}/{aid}/action", json=dict(action=action, version=self.ok(self.acct.get(f"{url}/{aid}"))["version"], **p))
+        self.no(do(self.sig, "approve", amount="2500", note="More"), "or less")
+        self.no(do(self.sig, "approve", amount="1500"), "why less")
+        self.ok(do(self.sig, "approve", amount="1500", note="Two days only"))
+        self.ok(do(self.acct, "pay", mode="UPI", date="2026-11-10"))
+        paper = self.acct.get(f"{url}/{aid}/form").text
+        for words in ("BANK ADVANCE REQUEST FORM", "Sample Nagar", "Asked for Rs. 1,950. Approved Rs. 1,500", "within 7 Days"):
+            self.assertIn(words, paper)
+        # The next form shows this one as the last advance, and the expenses sent for it.
+        last = lambda: self.ok(self.acct.get(f"{url}/previous?supervisor={sup}"))["previous"]
+        self.assertEqual((last()["amount"], last()["date"], last()["period_to"], last()["sent_on"]), ("1500", "2026-11-10", "2026-11-12", ""))
+        self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=sup, period_start="2026-11-10", period_end="2026-11-12", lines=[dict(date="2026-11-10", amounts=dict(Xerox="300"))])))
+        self.assertTrue(last()["sent_on"])
+        self.assertGreater(Decimal(last()["sent_amount"]), 0)
+
+    def test_advance_form_is_read_from_its_photo(self):
+        from datetime import date
+        import advance_reader as ar
+        near = date(2026, 6, 9)
+        # Slashes read as 1 or lost, "to" glued on, one reading that lost a figure: the days still come out once.
+        when, start, end = ar.read_days(["08/06/2026", "0810612026", "Q8/06/26"], ["09106126t0 11106126", "09/06/26 to 11/06/26"], near)
+        self.assertEqual((str(when), str(start), str(end)), ("2026-06-08", "2026-06-09", "2026-06-11"))
+        self.assertEqual(ar.read_days(["scrawl", "41012"], ["", "1206"], near), (None, None, None), "Nothing is guessed")
+        # Amounts count only when the rows make the written total.
+        self.assertEqual(ar.read_money([dict(value0="600", value1="900", total="1501"), dict(value0="600", value1="900", total="1500/-")]), ({0: 600, 1: 900}, 1500))
+        self.assertEqual(ar.read_money([dict(value0="600", value1="900", total="1800")] * 3), ({}, 0))
+        self.assertEqual(ar.read_money([dict(value0="600")] * 3), ({}, 0))
+        self.assertEqual(ar.read_item(["Fooding breakfst lunch"]), ("Food", "breakfast, lunch"))
+        self.assertEqual(ar.near_place(["Sampel Nagr"], ["Sample Nagar Parishad", "Other Town"]), "Sample Nagar Parishad")
+        # A page on its side is turned before it is read; a wide one that is not the form costs one reading only.
+        flat = lambda t, x, y, w=150: dict(text=t, score=1, box=[[x, y], [x + w, y], [x + w, y + 20], [x, y + 20]])
+        page = [flat(t, 100, 40 * i) for i, t in enumerate(ar.LABELS.values())]
+        end_on = [dict(b, box=[[y, x] for x, y in b["box"]]) for b in page]
+        from PIL import Image
+        from unittest.mock import patch
+        im = Image.new("RGB", (40, 20), "white")
+        with patch("photo_reader.one_size", side_effect=[end_on, page]) as asked:
+            self.assertEqual(ar.upright(im)[2], 90)
+            self.assertEqual(asked.call_count, 2)
+        with patch("photo_reader.one_size", side_effect=[[flat("Hotel bill", 0, 0)]]) as asked:
+            self.assertEqual(ar.upright(im)[1], {})
+        # It reaches the form on screen through the text kept with the photo.
+        self.expense("Photo Form Sup", "2026-06-01", "2026-06-02")
+        sup = next(x["id"] for x in self.ok(self.acct.get("/api/advance-requests/supervisors"))["items"] if x["name"] == "Photo Form Sup")
+        said = dict(turn=90, date="2026-06-08", period_from="", period_to="", rows=[dict(item="Food", purpose="", quantity="", value="600")], total="600", place=["nothing"])
+        buf = io.BytesIO(); Image.new("RGB", (60, 90), "white").save(buf, "PNG")
+        import supervisor_bills
+        import field_interakt
+        with patch("advance_reader.read", return_value=said):
+            text = ar.add_to_text(buf.getvalue(), ".png", "unreadable", False)
+        self.assertEqual(ar.add_to_text(b"not a photo", ".png", "shop bill", False), "shop bill")
+        self.assertEqual(field_interakt.tag_of("Advance form"), "advance")
+        with patch("supervisor_bills.read_text", return_value="unreadable"):
+            self.assertTrue(supervisor_bills.advance_form(field_interakt.prepare(buf.getvalue(), "advance")["text"]), "The word advance is enough")
+        with transaction() as db:
+            bill = supervisor_bills.upload(db, dict(id=self.accounts_id(), role="Accounts"), sup, "side.png", buf.getvalue(), auto=True, text=text)["id"]
+        got = self.ok(self.acct.get(f"/api/advance-requests/received?supervisor={sup}"))["items"][0]
+        self.assertEqual((got["form"], got["read"]["date"], got["read"]["rows"][0]["value"], got["read"]["location"]), (True, "2026-06-08", "600", ""))
+        shown = self.acct.get(f"/api/advance-requests/received/{bill}/picture")
+        self.assertEqual(Image.open(io.BytesIO(shown.content)).size, (90, 60), "Shown the right way up")
+        self.no(self.coord.get(f"/api/advance-requests/received/{bill}/picture"))
+        aid = self.ok(self.acct.post("/api/advance-requests", json=dict(supervisor=sup, needed_on="2026-06-08", location="Sample", period_from="2026-06-09", period_to="2026-06-11",
+                                                                       items=got["read"]["rows"], photo=bill)))["id"]
+        self.assertEqual(Image.open(io.BytesIO(self.acct.get(f"/api/advance-requests/{aid}/picture").content)).size, (90, 60))
+        self.no(self.field.get(f"/api/advance-requests/{aid}/picture"))
+
+    def accounts_id(self):
+        with connect() as db:
+            return db.execute("SELECT id FROM person WHERE role='Accounts' LIMIT 1").fetchone()[0]
+
+
 class Migration(Base):
     def test_upgrade_preserves_existing_records(self):
         import sqlite3
@@ -3021,7 +3127,7 @@ class ProcessSheetDec2026(Base):
         got = best(slip(f"{d}/{m}/{y}", "800"), slip(f"{d}/{m}/{y}", "300"))
         self.assertEqual(got["amount"], "")
         # Two dates: two slips in one photo.
-        got = best([[f"{d}/{m}/{y}"], ["Water", "50"], [f"15/01/{y}"], ["Water", "50"]])
+        got = best([[f"{d}/{m}/{y}"], ["Water", "50"], [f"{when - timedelta(days=20):%d/%m/%y}"], ["Water", "50"]])
         self.assertEqual((got["date"], got["amount"]), ("", ""))
         bus = best([["म.रा.मा.प.म"], [f"0013451{d}/{m}/{y} 17:09"], ["फुल 1x2५५.००"], ["रोख = ३ २५५.००"]])
         self.assertEqual((bus["date"], bus["category"], bus["amount"]), (when.isoformat(), "Travelling", "255.00"))
@@ -3209,6 +3315,54 @@ class ProcessSheetDec2026(Base):
         self.assertEqual(read(page.filter(ImageFilter.GaussianBlur(5.5))), good)
         self.assertEqual(read(page.point(lambda v: 200 + int(v * .08))), good)
         self.assertEqual(read(Image.new("L", (900, 1200), 225)), ("", "", ""))
+
+    def test_qr_advance_is_taken_off_once(self):
+        import zxingcpp
+        from PIL import Image
+        sheets, url = "/api/supervisor-expenses", "/api/qr-advances"
+        sid = self._sheet("QR advance fixture")
+        sheet = lambda: self.ok(self.acct.get(f"{sheets}/{sid}"))
+        sup, before = sheet()["supervisor"], Decimal(sheet()["settlement"]["payable"])
+        def upload(n, note="", date="2026-11-02"):
+            buf = io.BytesIO()
+            Image.fromarray(zxingcpp.write_barcode(zxingcpp.BarcodeFormat.QRCode, f"upi://pay?pa=shop{n}@upi&pn=Shop%20{n}")).save(buf, format="PNG")
+            q = self.ok(self.acct.post("/api/qr-inbox", data=dict(token=f"qa{n}", supervisor=sup, date=date), files={"file": ("q.png", buf.getvalue(), "image/png")}))["id"]
+            with transaction() as db:
+                db.execute("UPDATE fs_qr_upload SET note=? WHERE id=?", (note, q))
+            return q
+        one_, two = upload(1, "Supervisor asks for ₹50 · xerox"), upload(2, "30/-")
+        mine = lambda: {q["id"]: q for q in self.ok(self.acct.get(url))["waiting"] if q["supervisor"] == sup}
+        self.assertEqual({k: v["asked"] for k, v in mine().items()}, {one_: "50", two: "30"})
+        give = lambda client=self.acct, **p: client.post(url, json=dict(dict(upload=one_, asked="50", amount="30", confirmed=True, confirmed_with="Sample PC", date="2026-11-02",
+                                                                         reason="Coordinator agreed to this much only", mode="UPI"), **p))
+        for bad, words in ((dict(confirmed=False), "coordinator"), (dict(confirmed_with=""), "coordinator"), (dict(reason=""), "Write why"), (dict(amount="0"), ""), (dict(date="2099-01-01"), "future")):
+            r = give(**bad)
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertIn(words, r.json()["detail"])
+        self.assertEqual(give(self.field).status_code, 400)
+        self.assertEqual(len(mine()), 2, "A refused payment changes nothing")
+        made = self.ok(give())
+        self.assertEqual(made["sheet"], sid)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]), before - 30, "₹30 is taken off as an advance")
+        self.assertEqual(give().status_code, 400, "The same QR is not paid twice")
+        self.assertEqual(set(mine()), {two})
+        # The same QR can never be used again as a company payment: nothing is left on it, and linking or confirming it is refused.
+        inbox = lambda **p: self.ok(self.acct.get("/api/qr-inbox", params=dict(supervisor=sup, **p)))["items"]
+        self.assertNotIn(one_, [q["id"] for q in inbox(status="remaining")])
+        self.assertEqual(self.acct.post("/api/qr-inbox/confirm", json=dict(items=[dict(id=one_, amount="30")])).status_code, 400)
+        line = dict(date="2026-11-03", amounts=dict(Xerox="30"), details=dict(category_qr=dict(Xerox="30")), qr_picks=dict(Xerox={str(one_): "30"}))
+        r = self.acct.post(sheets, json=dict(supervisor=sup, period_start="2026-11-02", period_end="2026-11-07", lines=[line]))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]), before - 30)
+        given = lambda: next(x for x in self.ok(self.acct.get(url))["given"] if x["id"] == made["id"])
+        self.assertEqual((given()["asked"], given()["amount"], given()["less"], given()["sheets"][0]["sheet"]), ("50", "30", "20", sid))
+        # Cancelling puts the money back on the sheet and the QR back in the list.
+        self.ok(self.acct.post(f"{sheets}/advances/{made['id']}/cancel", json=dict(reason="Paid by mistake")))
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]), before)
+        self.assertEqual(set(mine()), {one_, two})
+        again = self.ok(give(asked="50", amount="50", reason=""))
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]), before - 50)
+        self.assertNotEqual(again["id"], made["id"])
 
     def test_qr_inbox_confirm_and_reconcile(self):
         import zxingcpp

@@ -111,6 +111,8 @@ from team_expenses import build_router as build_team_router
 app.include_router(build_team_router(user))
 from advance_requests import build_router as build_advance_requests_router
 app.include_router(build_advance_requests_router(user))
+from qr_advances import build_router as build_qr_advances_router
+app.include_router(build_qr_advances_router(user))
 from approver import build_router as build_approver_router
 app.include_router(build_approver_router(user))
 from weekly_fooding import build_router as build_fooding_router

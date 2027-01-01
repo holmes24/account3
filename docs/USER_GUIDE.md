@@ -61,6 +61,18 @@ The project manager gives out logins under their own name at the bottom of the m
 
 ## 7. Advances
 
+**Advance requests** is the office's Bank Advance Request Form. Press **New advance form**: supervisor, date, location, period, and the items with their approximate value. The total and the last advance are filled in for you. A form sent on WhatsApp or the supervisor link, as a photo or a PDF, sideways or not, waits at the top of this page. Open it: the date, period, items and values that could be read are filled in beside the photo. Check every box; what was not clear is left empty to type. An amount is filled only when the rows add up to the total on the form. First check, second check, final approval and payment are meant to finish on the same day; a form that is not finished shows **Late by 1 day** in red. A checker or the final approver can lower the amount with a reason.
+
+**QR advances** is for a shop's QR that must be paid at once. It needs no checks.
+
+1. The supervisor sends the QR and calls.
+2. Press **Give a QR advance** and choose the supervisor. Their unpaid QRs are listed, with the ones sent that day first.
+3. Agree the amount with the coordinator on the call and tick the box.
+4. If you give a different amount than they asked for (asked ₹50, giving ₹30), a small window shows the difference and asks why.
+5. Pay in your payment app, then press **Record ₹30 given**.
+
+The amount is taken off the supervisor's expense sheet once, as an advance. The same QR cannot also be used as a company payment. Cancelling the advance puts the QR back in the list.
+
 **Advances.** Expenses are due 7 days after the actual issue date. Overdue advances are listed for follow-up. Salary is never deducted automatically.
 
 ## 8. Payments and reconciliation

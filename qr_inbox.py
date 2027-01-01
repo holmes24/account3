@@ -27,9 +27,14 @@ CREATE TABLE IF NOT EXISTS fs_qr_link(
  entry INTEGER PRIMARY KEY REFERENCES fs_qr_entry ON DELETE CASCADE,
  upload INTEGER NOT NULL REFERENCES fs_qr_upload, paise INTEGER NOT NULL CHECK(paise>0));
 CREATE INDEX IF NOT EXISTS qr_allocated ON fs_qr_link(upload);
+CREATE TABLE IF NOT EXISTS fs_qr_advance(
+ advance INTEGER PRIMARY KEY REFERENCES fs_advance, upload INTEGER NOT NULL REFERENCES fs_qr_upload,
+ asked TEXT NOT NULL, confirmed_with TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '');
 """
 MAX_BYTES = 6 * 1024 * 1024
-AVAILABLE = "q.paid-coalesce((SELECT sum(a.paise) FROM fs_qr_link a WHERE a.upload=q.id),0)"
+# What a confirmed QR can still cover on expense sheets. One given as a QR advance is taken off as an advance, never here too.
+AVAILABLE = ("CASE WHEN q.advance IS NULL THEN q.paid-coalesce((SELECT sum(a.paise) FROM fs_qr_link a WHERE a.upload=q.id),0) "
+             "WHEN q.paid IS NOT NULL THEN 0 END")
 
 
 def paise(value):
@@ -130,7 +135,7 @@ def listing(db,u,start='',end='',search='',status='',page=0,supervisor=0,ulb='',
         conditions.append("lower(s.name||' '||s.code||' '||q.ulb||' '||coalesce(p.name,'')||' '||q.category||' '||q.merchant||' '||q.vpa||' '||q.bank||' '||coalesce(q.reference,'')||' '||q.id) LIKE ?")
         args.append('%'+clean(search,100).lower()+'%')
     sql = f"""WITH inbox AS (SELECT q.id,q.supervisor,q.ulb,q.category,q.expense_date,q.created,q.merchant,q.vpa,q.bank,
-        q.suggested,q.note,q.paid,q.reference,s.name,s.code,p.name pc,{AVAILABLE} available
+        q.suggested,q.note,q.paid,q.advance,q.reference,s.name,s.code,p.name pc,{AVAILABLE} available
         FROM fs_qr_upload q JOIN fs_supervisor s ON s.id=q.supervisor LEFT JOIN fs_pc p ON p.id=s.pc
         WHERE {' AND '.join(conditions)}) """
     counts = one(db,sql+"""SELECT count(*) total,count(paid) paid,count(*)-count(paid) pending,
@@ -144,6 +149,11 @@ def listing(db,u,start='',end='',search='',status='',page=0,supervisor=0,ulb='',
         elif item['paid']:
             item['links'] = rows(db, """SELECT l.sheet,a.paise,e.category FROM fs_qr_link a JOIN fs_qr_entry e ON e.id=a.entry
                 JOIN fs_expense_line l ON l.id=e.line WHERE a.upload=?""",(item['id'],))
+    if scoped and u["role"] != "FS":
+        # Shown where a QR is chosen for a bill, so nobody types the same payment again.
+        given = rows(db, """SELECT q.id,q.merchant,q.expense_date,q.paid FROM fs_qr_upload q WHERE q.supervisor=? AND q.advance IS NOT NULL
+            AND q.expense_date BETWEEN ? AND ? ORDER BY q.expense_date,q.id""", (supervisor,start,end))
+        return dict(items=items,counts=counts,given_as_advance=given)
     return dict(items=items,counts=counts)
 
 

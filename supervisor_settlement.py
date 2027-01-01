@@ -57,6 +57,8 @@ def migrate(db):
     db.executescript(SCHEMA + supervisor_qr.SCHEMA + qr_inbox.SCHEMA)
     if "bank" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_qr_upload)")}:
         db.execute("ALTER TABLE fs_qr_upload ADD COLUMN bank TEXT NOT NULL DEFAULT ''")
+    if "advance" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_qr_upload)")}:
+        db.execute("ALTER TABLE fs_qr_upload ADD COLUMN advance INTEGER REFERENCES fs_advance")
     if "last_paid" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_expense_sheet)")}:
         db.execute("ALTER TABLE fs_expense_sheet ADD COLUMN last_paid TEXT NOT NULL DEFAULT ''")
     if "hold_ref" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_adjust)")}:
@@ -268,6 +270,10 @@ def edit_advance(db, u, aid, p):
         require(len(note) >= 3, "Say what was paid for, so the bill can be matched later.")
     reason = clean(p.get("reason"), 500)
     require(len(reason) >= 3, "Give a reason for this correction.")
+    if db.execute("SELECT 1 FROM fs_qr_advance WHERE advance=?", (aid,)).fetchone():
+        import qr_advances
+        require(kind == qr_advances.KIND, "This advance was given on a QR photo, so it stays an advance for QR payments.")
+        qr_advances.changed(db, aid, fmt(amt))
     for row in used:
         db.execute("DELETE FROM fs_adjust WHERE id=?", (row["id"],))
         _bump_history(db, u, row["sheet"], "Advance entry returned for editing",
@@ -308,6 +314,8 @@ def cancel_advance(db, u, aid, p):
         _bump_history(db, u, j["sheet"], f"{what} entry cancelled",
                       f"{_inr(j['amount'])} of {_ddmm(a['date'])} put back on this sheet: {reason}")
     db.execute("UPDATE fs_advance SET cancelled=?,cancel_reason=? WHERE id=?", (now(), reason, aid))
+    import qr_advances
+    qr_advances.cancelled(db, aid)
     audit(db, u["id"], "Cancelled advance entry", "fs_advance", aid, f"{_inr(a['amount'])} on {_ddmm(a['date'])}: {reason}"
           + (f" (put back on {len(used)} sheet{'s' if len(used) > 1 else ''})" if used else ""))
     return dict(id=aid, sheets=[j["sheet"] for j in used])
@@ -599,7 +607,7 @@ def statement(db, u, supervisor):
         FROM fs_form f LEFT JOIN wage_comparison w ON w.id=(SELECT max(c.id) FROM wage_comparison c
         WHERE c.field_doc=f.doc AND c.status NOT IN ('Rejected','Revised'))
         WHERE f.supervisor=? AND f.kind='wage' AND f.doc IS NOT NULL ORDER BY f.sent DESC""", sid)
-    qrs = rows(db, f"""SELECT q.id,q.expense_date,q.merchant,q.category,q.reference,q.paid,
+    qrs = rows(db, f"""SELECT q.id,q.expense_date,q.merchant,q.category,q.reference,q.paid,q.advance,
         {qr_inbox.AVAILABLE} available FROM fs_qr_upload q
         WHERE q.supervisor=? AND q.dismissed IS NULL ORDER BY q.expense_date DESC,q.id DESC""", sid)
     for q in qrs:

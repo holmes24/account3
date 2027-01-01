@@ -138,7 +138,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
       <input className="qr-paid" disabled={busy} aria-label={'Paid for QR '+r.id} inputMode="decimal" value={entry.amount||''} placeholder="Amount" onChange={e=>edit(r.id,{amount:e.target.value,selected:!!e.target.value})}
        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const all=Array.from(e.currentTarget.closest('table')!.querySelectorAll<HTMLInputElement>('.qr-paid'));all[all.indexOf(e.currentTarget)+1]?.focus()}}}/></div>:r.paid?rs(r.paid):'—'}</td>
      <td>{pending?<div className="row gap"><button disabled={busy||!entry.amount} className="soft small" title="Records that this QR was paid. No money moves from here." onClick={()=>confirm([r])}>Confirm paid</button><button className="textbtn" disabled={busy} onClick={()=>dismiss(r.id)}>Dismiss</button></div>:
-       !r.paid?'Not paid yet':field?'Paid':<>{r.available?<span className="pill amber">{rs(r.available)} not on a sheet yet</span>:null} {r.links.map((l,i)=><button key={i} className="textbtn" onClick={()=>open(l.sheet)}>On sheet #{l.sheet}: {rs(l.paise)}</button>)}</>}</td>
+       !r.paid?'Not paid yet':field?'Paid':r.advance?<span className="pill good">Given as QR advance</span>:<>{r.available?<span className="pill amber">{rs(r.available)} not on a sheet yet</span>:null} {r.links.map((l,i)=><button key={i} className="textbtn" onClick={()=>open(l.sheet)}>On sheet #{l.sheet}: {rs(l.paise)}</button>)}</>}</td>
     </tr>
    })}</tbody></table></div>}
   {preview&&<Modal title={'QR #'+preview.id+' · '+preview.name+' · '+ddmmyyyy(preview.expense_date)} sub={[preview.ulb,preview.merchant,preview.vpa,preview.bank].filter(Boolean).join(' · ')} onClose={()=>view(null)}>
@@ -296,6 +296,7 @@ export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,t
    {!covered&&<>
     <div className="qp-head"><b>{items.length||search?'Which QR did the company pay?':'Add the shop’s QR photo'}</b>
      {(search||count>6)&&<input type="search" aria-label="Search remaining QRs" placeholder="Search shop, UPI ID or QR number" value={search} onChange={e=>{S(e.target.value);P(0)}}/>}</div>
+    {data?.given_as_advance?.length>0&&<p className="small ap-warn">Already paid as a QR advance, so do not add it here again: {data.given_as_advance.map((g:any)=>`${g.merchant||'QR #'+g.id}, ${rs(g.paid)} (${ddmmyyyy(g.expense_date)})`).join('; ')}.</p>}
     <div className="qp-grid" role="radiogroup" aria-label="QRs of this supervisor">
      {items.map(x=>{const v=row(x);return <div className="qp-cardwrap" key={x.id}><label className={'qp-card'+(x.id===selected?' is-on':'')}>
        <input type="radio" name="company-qr" aria-label={'Choose QR '+x.id} checked={x.id===selected} onChange={()=>{choose(x.id);Plain(null);M('')}}

@@ -46,7 +46,7 @@ export function ApprovalHub({openWage,openExpense,openFooding,openAdvance,signat
  const wageRow=(c:any,state:string)=>({id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type+' sheet',who:c.ulb,period:period(c.period_from,c.period_to),amount:c.total,state,sort:c.period_from});
  const sheetRow=(x:any,state:string)=>({id:'f'+x.id,recordId:x.id,supervisor:x.supervisor,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable??x.approved_amount??x.payable,state,sort:x.period_start});
  const foodRow=(w:any,n:number,amount:string,state:string)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding list',who:`${n} ${n===1?'person':'people'}`,period:weekLabel(w.week_start),amount,state,sort:w.week_start});
- const askRow=(a:any,state:string)=>({id:'a'+a.id,recordId:a.id,type:'advance',what:'Advance',who:a.name+(a.ulb?' · '+a.ulb:''),period:'Needed by '+ddmmyyyy(a.needed_on),amount:a.amount,state,sort:a.needed_on});
+ const askRow=(a:any,state:string)=>({id:'a'+a.id,recordId:a.id,type:'advance',what:'Advance',who:a.name+(a.ulb?' · '+a.ulb:''),period:'For '+ddmmyyyy(a.needed_on),amount:a.amount,state,sort:a.needed_on});
  const asked=(status:string,state:string)=>asks.filter((a:any)=>a.status===status).map((a:any)=>askRow(a,state));
  const wagePaid=(c:any)=>['Paid','Via claims'].includes(wp[c.id]?.state);
  const rows=stage==='Approved'?[...wc.filter(c=>c.status==='Approved'&&!wagePaid(c)).map(c=>wageRow(c,wp[c.id]?.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>sheetRow(x,x.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...food.filter((w:any)=>w.pay).map((w:any)=>foodRow(w,w.pay,w.pay_amount,'Approved, not paid')),...asked('Approved','Approved, not paid')]
@@ -87,7 +87,7 @@ export function PaymentHub({go,user,openWage,openFooding,openAdvance}:any){
   // Approved with nothing to pay (the advance covered it, or more): settled, not "paid".
   state:x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?(Number(x.owes)>0?`Nothing to pay · supervisor owes ${inr(x.owes)}`:'Nothing to pay (advance covered it)'):x.state}));
  const meals=food.filter((w:any)=>w.pay||w.paid).map((w:any)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding',who:`${w.pay+w.paid} ${w.pay+w.paid===1?'person':'people'}`,period:weekLabel(w.week_start),approved:w.approved_amount,paid:w.paid_amount,left:w.pay_amount,state:!w.pay?'Paid':w.paid?'Part paid':'Unpaid',sort:w.week_start}));
- const advances=asks.filter((a:any)=>['Approved','Paid'].includes(a.status)).map((a:any)=>({id:'a'+a.id,recordId:a.id,type:'advance',what:'Advance',who:a.name+(a.ulb?' · '+a.ulb:''),period:'Needed by '+ddmmyyyy(a.needed_on),approved:a.amount,paid:a.status==='Paid'?a.amount:'0',left:a.status==='Paid'?'0':a.amount,state:a.status==='Paid'?'Paid':'Unpaid',sort:a.needed_on}));
+ const advances=asks.filter((a:any)=>['Approved','Paid'].includes(a.status)).map((a:any)=>({id:'a'+a.id,recordId:a.id,type:'advance',what:'Advance',who:a.name+(a.ulb?' · '+a.ulb:''),period:'For '+ddmmyyyy(a.needed_on),approved:a.amount,paid:a.status==='Paid'?a.amount:'0',left:a.status==='Paid'?'0':a.amount,state:a.status==='Paid'?'Paid':'Unpaid',sort:a.needed_on}));
  const rows=[...wages,...sups,...meals,...advances].sort((a:any,b:any)=>Number(Number(b.left)>0)-Number(Number(a.left)>0)||String(b.sort).localeCompare(String(a.sort)));
  const tot=(k:string)=>sum(rows.map(r=>r[k]||'0'));
  const visible=rows.filter(r=>status==='All sheets'||(status==='Still to pay'?Number(r.left)>0:r.state===status));
@@ -160,7 +160,7 @@ export function NextSteps({go,role,duties={},claimsToReview=0,work,dash,openFood
  }
  if(role==='PCS')for(const w of food)if(w.coordinator)tasks.push({area:'Fooding',text:`Approve or hold weekly fooding for ${pp(w.coordinator)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
  if(role==='Auditor')tasks.push({area:'Reports',text:'Download the reports you need, or see who changed what',where:['Reports'],button:'Open reports'});
- const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Prepare weekly fooding',['Fooding','Weekly list']],['Record an advance',['Advances','Field supervisors']]]:[];
+ const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Prepare weekly fooding',['Fooding','Weekly list']],['Give a QR advance',['Advances','QR advances']],['Fill an advance form',['Advances','Advance requests']]]:[];
  const stages=[
   {label:'Supervisor expenses',to:['Expenses','Supervisor expenses'],draft:fsDraft,checking:fs.filter(x=>x.state==='Waiting for approval').length,
    due:sum(fsPay.map(x=>String(x.balance||0))),paid:sum(fs.map(x=>String(x.paid||0)))},

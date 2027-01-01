@@ -370,6 +370,19 @@ def _confirm_fare(raw, ext, text, g):
 
 
 def _ocr(raw, ext):
+    """The text of a photo. An advance request form is read box by box as well, also when it lies on its side."""
+    import photo_reader
+    text = _ocr_photo(raw, ext)
+    if photo_reader.available():
+        g = guess(text)
+        form = advance_form(text)
+        if form or not (g.get("whole_sheet") or g["date"] and g["amount"] or re.search(r"(?i)\b(?:wages?|expenses?)\s+sheet\b", text)):
+            import advance_reader
+            return advance_reader.add_to_text(raw, ext, text, form)
+    return text
+
+
+def _ocr_photo(raw, ext):
     """The better reader first. Tesseract is the backup, and the second opinion before a bill is added by itself."""
     import photo_reader
     if ext != ".pdf" and photo_reader.available():
@@ -479,6 +492,11 @@ def _xerox_total(digest):
     except (OSError, ValueError, ImportError, RuntimeError):
         pass
     return ""
+
+
+def advance_form(text):
+    """The office's "Bank Advance Request Form", printed heading read from a photo (a letter may be misread)."""
+    return bool(re.search(r"(?i)\badvance\s+\w{0,2}quest\s+form\b", text or ""))
 
 
 def _receipt_guess(text, digest, uploaded_on=""):
@@ -630,6 +648,8 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
             reason = f"Could not read the {' and '.join(missing) if len(missing) < 3 else 'date, category and amount'}. Enter from the photo."
         elif _is_ticket(text.lower()):
             reason = "Ticket read. Check it with the photo and press Add to sheet."
+    if advance_form(text):
+        g, reason = dict(date="", category="", amount="", advance_form=True), "This is an advance request form, not a bill. Fill it under Advances, Advance requests."
     if reason == MISMATCH:
         g["amount"] = ""  # A figure that is probably misread is not offered.
     g["review_reason"] = reason
@@ -640,7 +660,7 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
 def _row(r):
     x = dict(r)
     x["guess"] = json.loads(x.get("guess") or "{}")
-    if x["status"] == "To check" and not x["guess"].get("whole_sheet") and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
+    if x["status"] == "To check" and not x["guess"].get("whole_sheet") and not x["guess"].get("advance_form") and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
         reread = _receipt_guess(x["text"], x.get("digest"), x["uploaded_at"])
         x["guess"]["amount"] = reread["amount"]
         if reread.get("review_amount"):

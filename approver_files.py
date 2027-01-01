@@ -132,7 +132,15 @@ def parts(d):
         foot = [(x["label"], ("- " if x["sign"] == "-" else "") + inr(x["amount"])) for x in d["sums"]] + [("To pay", inr(d["amount"]))]
         return "Wage sheet", [tuple(x) for x in g["facts"]] + [("Period", _period(d))], cols, lines, foot, ["Total", "", "", "", "", "", int(g["plates"]) if str(g["plates"] or "").isdigit() else "", "", "", D(g["total"]), "", ""]
     if d["columns"] == "advances":
-        facts += [(k, ddmm(v) if k == "Needed on" else v) for k, v in d["facts"]] + [("Amount asked for", inr(d["amount"]))]
+        facts += [(k, ddmm(v) if k in ("Date of advance", "Work from", "Work to") else v) for k, v in d["facts"] if v] + [("Amount to give", inr(d["amount"]))]
+        if d.get("form"):
+            f = d["form"]
+            last = f["previous"]
+            cols = [("Sr.", 6), ("Item or service", 30), ("Particulars / purpose", 50), ("Quantity", 12), ("Approx. value", 14)]
+            lines = [[i, x["item"], x["purpose"], x["quantity"], D(x["value"]) if x["value"] else ""] for i, x in enumerate(f["rows"], 1)]
+            foot = [("Asked for", inr(f["total"])), ("Amount to give", inr(d["amount"])), ("Last advance", f"{inr(last['amount'])} on {ddmm(last['date'])}" if last else "None recorded"),
+                    ("Earlier advances not settled", inr(d["still_owed"]))]
+            return "Bank advance request form", facts, cols, lines, foot, None
         cols = [("Earlier advance given on", 24), ("Amount", 14), ("Bills still to come", 18), ("Late", 10)]
         lines = [[ddmm(x["date"]), D(x["amount"]), D(x["left"]), "Late" if x["overdue"] else ""] for x in d["items"]]
         return "Advance request", facts, cols, lines, [("Earlier advances not settled", inr(d["still_owed"])), ("Amount asked for", inr(d["amount"]))], None

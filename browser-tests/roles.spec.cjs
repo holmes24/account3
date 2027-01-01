@@ -24,12 +24,13 @@ test('each login has its own home, menu and steps',async({page,browser})=>{
   for(const name of ['Send for checking','Add another bill','Save expense lines','Delete this sheet'])await expect(seen.getByRole('button',{name})).toHaveCount(0);
   await pc.keyboard.press('Escape');
   await menu(pc).getByRole('button',{name:'Advances'}).click();
-  await pc.getByRole('button',{name:'Ask for an advance'}).click();
+  await pc.getByRole('button',{name:'New advance form'}).click();
   const ask=pc.getByRole('dialog');
-  await ask.getByLabel('Field supervisor').selectOption({index:1});
-  await ask.getByLabel('Amount (₹)').fill('900');
-  await ask.getByLabel('What it is for').fill('Travel to site');
-  await ask.getByRole('button',{name:'Send for checking'}).click();
+  await ask.getByLabel('Name of field supervisor').selectOption({index:1});
+  await ask.getByLabel('Period to').fill(await ask.getByLabel('Period from').inputValue());
+  await ask.getByLabel('Item 1').fill('Local travel');
+  await ask.getByLabel('Value 1').fill('900');
+  await ask.getByRole('button',{name:'Send ₹900 for checking'}).click();
   await expect(pc.getByRole('dialog',{name:'Advance for Role Supervisor'})).toBeVisible();
   // First check by Accounts, second check by the accountant (Verifier), who has every page the junior team has.
   const acct=await as('accounts');

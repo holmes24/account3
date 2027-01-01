@@ -64,7 +64,7 @@ const TEAM_FLOW=[
  {title:'Look over expense sheets',text:'After the second check a sheet comes to you. Open it, see every bill, write a remark for any bill not submitted, then finish your review.',go:['Expenses'],label:'Expenses'},
  {title:'Answer questions',text:'The accounts team or the project manager can ask you about a sheet. The question is on your Home page.',go:['Overview'],label:'Home'},
  {title:'Approve weekly fooding',text:'Tick your people, then approve or hold them for the week.',go:['Fooding'],label:'Fooding'},
- {title:'Ask for an advance',text:'Choose who needs it, the amount, the reason and the date. You can follow it until it is paid.',go:['Advances'],label:'Advances'},
+ {title:'Fill an advance form',text:'The same form as on paper: who, where, which days, and the items with their value. You can follow it until it is paid.',go:['Advances'],label:'Advances'},
  {title:'See wage sheets',text:'Wage sheets of your ULBs, and where each one is now. They do not wait for you.',go:['Wages'],label:'Wages'},
 ];
 const CHECK_FLOW=[

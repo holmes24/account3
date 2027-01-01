@@ -60,7 +60,8 @@ def migrate(db):
 
 
 # The word a supervisor may write with a photo, in English, Hindi or Marathi.
-TAGS = (("qr", r"qr\b|क्यू ?आर"), ("bill", r"bills?\b|बिल"), ("wage", r"wages?\b|मज़दूरी|मजदूरी|मजुरी"), ("expense", r"expenses?\b|खर्च|ख़र्च"))
+TAGS = (("qr", r"qr\b|क्यू ?आर"), ("bill", r"bills?\b|बिल"), ("wage", r"wages?\b|मज़दूरी|मजदूरी|मजुरी"), ("expense", r"expenses?\b|खर्च|ख़र्च"),
+        ("advance", r"(?:bank\s+)?advance\b|एडवांस|अडवांस|अ‍ॅडव्हान्स|उचल"))
 
 
 def tag_of(text):
@@ -151,11 +152,12 @@ def set_reply_key(db, user, value):
 
 SAID = dict(bill=("बिल मिल गया।", "Bill received."), qr=("QR मिल गया। अकाउंट्स देखेंगे।", "QR received. Accounts will check it."),
             wage=("मज़दूरी शीट मिल गई।", "Wage sheet received."), expense=("खर्च शीट मिल गई।", "Expense sheet received."),
+            advance=("एडवांस फ़ॉर्म मिल गया। अकाउंट्स देखेंगे।", "Advance form received. Accounts will check it."),
             again=("यह पहले ही मिल चुका है।", "We already have this one."), check=("फ़ोटो मिली। अकाउंट्स इसे देखेंगे।", "Received. Accounts will check it."))
 
 
 def reply_words(kind, state, result):
-    said = "check" if state == "Check" else "again" if result.startswith("Duplicate") else kind if kind in SAID else "check"
+    said = "check" if state == "Check" else "again" if result.startswith("Duplicate") else "advance" if result.startswith("Advance form") else kind if kind in SAID else "check"
     # The amount is told only when the bill was clear enough to go into the sheet by itself.
     added = re.search(r"₹(\d+(?:\.\d+)?) added to draft$", result) if said == "bill" else None
     if added:
@@ -423,6 +425,8 @@ def sheet_period(text):
 
 def sheet_kind(text):
     """Which sheet a photo without a word shows, from its heading or from the lines every such sheet has."""
+    if bills.advance_form(text):
+        return ""  # Waits with the photos until Accounts fill the advance request from it.
     if re.search(r"\bwages?\s+sheet\b", text, re.I):
         return "wage"
     if re.search(r"\bexpenses?\s+sheet\b", text, re.I) or bills.guess(text).get("whole_sheet"):
@@ -436,7 +440,7 @@ def prepare(raw, caption):
     """Read outside the write transaction. Keep uncertain values for Accounts."""
     kind = tag_of(caption)
     if raw.startswith(b"PK"):
-        require(kind not in ("qr", "bill"), "Check the Excel caption.")
+        require(kind not in ("qr", "bill", "advance"), "Check the Excel caption.")
         kind, days, period, town = workbook_info(raw, kind)
         return dict(kind=kind, data=raw, name="WhatsApp.xlsx", days=days, period=period, town=town)
     name, data = fl.photo("WhatsApp", raw)
@@ -455,6 +459,8 @@ def prepare(raw, caption):
             # A shop bill with a payment QR printed on it. Accounts check whether it was already paid.
             return dict(kind="bill", data=data, name=name, text=text + "\nPayment QR on this bill", days=[], period=[], town="")
     text = bills.read_text(data, Path(name).suffix)
+    if kind == "advance":  # It waits with the bill photos, marked as a form, until Accounts send it for checking.
+        kind, text = "bill", text if bills.advance_form(text) else f"BANK ADVANCE REQUEST FORM\n{text}"
     kind = kind or sheet_kind(text) or "bill"
     period = []
     if kind in ("wage", "expense") and not dates_in(caption):
@@ -482,6 +488,8 @@ def route(db, sid, key, caption, when, file, ref=None):
         ref["id"] = x["id"]
         if x.get("added"):
             return f"Bill #{x['id']} • ₹{x['added']['amount']} added to draft"
+        if bills.advance_form(file["text"]):
+            return f"Advance form #{x['id']} • check in Advance requests"
         return f"Bill #{x['id']} • check in Bill photos"
     dates = dates_in(caption)
     period = file["period"]

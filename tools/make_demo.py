@@ -242,10 +242,13 @@ with TestClient(app) as sig:
 
     # Advances asked for by the coordinator and by Accounts, one at each step.
     team_ids = {x["name"]: x["id"] for x in ok(pc.get("/api/advance-requests/supervisors"))["items"]}
-    for n, (client, name, amount, purpose) in enumerate((
-            (pc, "Sagar Bhosale", 3000, "Travel and hotel for the next survey week"), (acct, "Neha Kulkarni", 5000, "Hotel, 3 nights, new site"),
-            (pc, "Anil Deshmukh", 2000, "Petrol and courier"), (acct, "Prakash Gaikwad", 1500, "Daily xerox and auto by QR"))):
-        asked = ok(client.post("/api/advance-requests", json=dict(supervisor=team_ids[name], amount=str(amount), needed_on=iso(TODAY + timedelta(days=n + 1)), purpose=purpose)))["id"]
+    for n, (client, name, rows_) in enumerate((
+            (pc, "Sagar Bhosale", (("Local travel", "Auto and bus, survey week", "7 days", 1200), ("Hotel", "One room", "2 nights", 1800))),
+            (acct, "Neha Kulkarni", (("Hotel", "New site", "3 nights", 4200), ("Food", "Breakfast, lunch, dinner", "3 days", 800))),
+            (pc, "Anil Deshmukh", (("Petrol", "Site visits", "", 1500), ("Courier", "Registers to office", "", 500))),
+            (acct, "Prakash Gaikwad", (("Xerox", "Daily copies", "5 days", 500), ("Local travel", "Auto", "5 days", 1000))))):
+        asked = ok(client.post("/api/advance-requests", json=dict(supervisor=team_ids[name], needed_on=iso(TODAY), period_from=iso(TODAY), period_to=iso(TODAY + timedelta(days=6)),
+            items=[dict(item=a, purpose=b, quantity=c, value=str(v)) for a, b, c, v in rows_])))["id"]
         checked("advance", asked, min(n, 2))
         if n == 3:
             version = ok(acct.get(f"/api/advance-requests/{asked}"))["version"]

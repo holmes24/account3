@@ -4,7 +4,8 @@ import {api,Modal} from './lib';
 import {DataTable,useLoad,ErrorText,Busy,L,Note,Reload,Section,stamp} from './workbench';
 
 /* Photos and sheets that supervisors send on WhatsApp: what came, who sent it, and what it was filed as. */
-const KIND:any={bill:'Bill',qr:'Payment QR',wage:'Wage sheet',expense:'Expense sheet'};
+const KIND:any={bill:'Bill',qr:'Payment QR',wage:'Wage sheet',expense:'Expense sheet',advance:'Advance form'};
+const kindOf=(j:any)=>String(j.result||'').startsWith('Advance form')?'advance':j.kind; // kept with the bill photos until it is sent for checking
 const kinds=Object.entries(KIND) as [string,string][];
 const phoneText=(v:string)=>/^[A-Z]{2}\./.test(v||'')?'Number hidden by WhatsApp':v?'+'+v.slice(0,-10)+' '+v.slice(-10,-5)+' '+v.slice(-5):'';
 
@@ -32,7 +33,7 @@ export function WhatsAppInbox({close,changed}:any){
         :<a href={`/api/whatsapp-inbox/${j.id}/file`} target="_blank" rel="noopener">{j.name.endsWith('.pdf')?'PDF':<img className="wa-thumb" src={`/api/whatsapp-inbox/${j.id}/file`} alt={'Photo from '+j.who} loading="lazy"/>}</a>},
       {key:'who',label:'Supervisor',render:(j:any)=><>{j.who}<small>{j.code}{j.ulb?' · '+j.ulb:''}</small></>},
       {key:'received',label:'Received',render:(j:any)=><>{stamp(j.received)}<small>{j.source==='By hand'?'Added by hand':'From WhatsApp'}</small></>},
-      {key:'kind',label:'Read as',render:(j:any)=>['Waiting','Reading'].includes(j.state)?<span className="pill grey">Reading…</span>:j.state==='Check'?<span className="pill bad">Needs Accounts</span>:<b>{KIND[j.kind]||'—'}</b>},
+      {key:'kind',label:'Read as',render:(j:any)=>['Waiting','Reading'].includes(j.state)?<span className="pill grey">Reading…</span>:j.state==='Check'?<span className="pill bad">Needs Accounts</span>:<b>{KIND[kindOf(j)]||'—'}</b>},
       {key:'result',label:'What happened',render:(j:any)=><>{j.result||'—'}{j.reply&&<details className="wa-reply"><summary>{j.replied==='Delivered'?'Reply delivered':j.replied==='Sent'?'Reply sent':j.replied==='Not sent'||j.replied.startsWith('Not delivered')?'Reply could not be sent':j.source==='By hand'?'Reply they would get':'Reply not sent, replies are off'}</summary><span style={{whiteSpace:'pre-line'}}>{j.reply}</span>{j.replied.startsWith('Not delivered:')&&<small className="block muted">{j.replied}</small>}</details>}</>},
       {key:'go',label:'',render:(j:any)=>j.can_move?<button className="soft small" onClick={()=>Move(j)}>Change</button>:null}]}/>
     </Section>}
@@ -77,9 +78,9 @@ function ByHand({people,done}:any){
 function MoveForm({job,close,done}:any){
  const [kind,K]=useState(''),[start,S]=useState(''),[end,E]=useState('');
  const sheet=kind==='wage'||kind==='expense';
- return <Modal title={'What is this photo?'} sub={`Sent by ${job.who}. It is ${KIND[job.kind]&&job.state!=='Check'?'filed as '+KIND[job.kind].toLowerCase():'not filed yet'}.`} onClose={close}><div className="pad">
+ return <Modal title={'What is this photo?'} sub={`Sent by ${job.who}. It is ${KIND[kindOf(job)]&&job.state!=='Check'?'filed as '+KIND[kindOf(job)].toLowerCase():'not filed yet'}.`} onClose={close}><div className="pad">
   {!/\.(pdf|xlsx)$/.test(job.name)&&<img className="wa-big" src={`/api/whatsapp-inbox/${job.id}/file`} alt={'Photo from '+job.who}/>}
-  <div className="row gap wrap">{kinds.filter(([k])=>job.state==='Check'||k!==job.kind).map(([k,v])=><button key={k} className={kind===k?'primary':'soft'} aria-pressed={kind===k} onClick={()=>K(k)}>{v}</button>)}</div>
+  <div className="row gap wrap">{kinds.filter(([k])=>job.state==='Check'||k!==job.kind&&k!==kindOf(job)).map(([k,v])=><button key={k} className={kind===k?'primary':'soft'} aria-pressed={kind===k} onClick={()=>K(k)}>{v}</button>)}</div>
   {sheet&&<div className="row gap wrap"><L label="Sheet from"><input type="date" value={start} onChange={e=>S(e.target.value)}/></L><L label="Sheet to"><input type="date" value={end} min={start} onChange={e=>E(e.target.value)}/></L><p className="muted small">Enter the first and last date written on the sheet. Leave both empty only if the dates are easy to read.</p></div>}
   <Busy label="Save" disabled={!kind||!!start!==!!end} run={async()=>{const r=await api(`whatsapp-inbox/${job.id}/move`,{kind,...(sheet?{start,end}:{})});await done(r.result)}}/>
  </div></Modal>;
